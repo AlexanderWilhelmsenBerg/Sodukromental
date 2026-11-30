@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "image": "civic.png",
+  "cell": [48, 48],
+  "nativeScale": 1,
+  "coordinates": "Native pixels from top left, x right, y down. Rectangles are [x, y, width, height]. Points are [x, y] relative to their frame.",
+  "source": {
+    "credit": "Original artwork generated with OpenAI ImageGen for Sodukromental",
+    "license": "Project asset supplied for use in Sodukromental",
+    "master": "../../../tools/art/source/civic-buildings.png",
+    "packing": "../../../tools/art/pack_civic_buildings.sh",
+    "palette": "Core building material palette"
+  },
+  "usage": "Completed appearances for existing expedition ornament projects. Access is an exterior visitor position. Foot is the world placement pivot. Door and feature points are visual locations. Use the project ledger for construction and completion.",
+  "sprites": {
+    "ledger-archive": {
+      "buildingId": "cosmetic-night-market",
+      "label": "Market archive",
+      "constructionFrom": "buildings.json#meeting-hall",
+      "foot": [24, 43], "access": [19, 45], "door": [19, 41],
+      "footprint": [8, 37, 34, 7], "cover": [5, 9, 37, 27],
+      "sockets": {"support": [[17, 34]], "ring": [[19, 25]]},
+      "features": {"tabletRack": [35, 35]},
+      "frames": {"complete": [0, 0, 48, 48]}
+    },
+    "guild-dyehouse": {
+      "buildingId": "cosmetic-kiln",
+      "label": "Guild dyehouse",
+      "constructionFrom": "buildings.json#workshop",
+      "foot": [24, 43], "access": [14, 45], "door": [14, 41],
+      "footprint": [4, 38, 40, 6], "cover": [4, 12, 39, 24],
+      "sockets": {"support": [[17, 35]], "ring": [[31, 30]]},
+      "features": {"dyeVat": [32, 30], "dryingRail": [35, 36]},
+      "frames": {"complete": [48, 0, 48, 48]}
+    },
+    "canal-cistern": {
+      "buildingId": "cosmetic-canal",
+      "label": "Canal cistern",
+      "constructionFrom": "buildings.json#water-tower",
+      "foot": [24, 43], "access": [26, 45], "door": null,
+      "footprint": [13, 37, 24, 7], "cover": [9, 11, 29, 23],
+      "sockets": {"support": [[15, 37]], "ring": [[25, 31]]},
+      "features": {"spout": [26, 30], "bucket": [26, 41]},
+      "frames": {"complete": [0, 48, 48, 48]}
+    },
+    "hilltop-observatory": {
+      "buildingId": "cosmetic-hilltop",
+      "label": "Hilltop observatory",
+      "constructionFrom": "buildings.json#meeting-hall",
+      "foot": [24, 43], "access": [24, 45], "door": [24, 40],
+      "footprint": [9, 38, 31, 6], "cover": [7, 9, 33, 26],
+      "sockets": {"support": [[17, 36]], "ring": [[25, 24]]},
+      "features": {"telescope": [35, 8]},
+      "frames": {"complete": [48, 48, 48, 48]}
+    }
+  }
+}

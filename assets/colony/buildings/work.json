@@ -1,0 +1,459 @@
+{
+  "schemaVersion": 1,
+  "image": "work.png",
+  "cell": [
+    24,
+    26
+  ],
+  "size": [
+    120,
+    156
+  ],
+  "source": {
+    "credit": "Sodukromental project original pixel art",
+    "license": "Project asset supplied for use in Sodukromental",
+    "path": "tools/art/draw_work_props.py",
+    "palette": "buildings.json#palette"
+  },
+  "coreManifest": "buildings.json",
+  "nativeScale": 1,
+  "sampling": "nearest",
+  "coordinates": {
+    "frames": "Atlas rectangles [x, y, width, height] in native pixels from the top left",
+    "origin": "Frame-local pixel point placed at the matching visual attachment",
+    "attachment": "Named pixel point in the completed core building attachments",
+    "siteAttachment": "Named world coordinate in the saved survey site",
+    "workerTarget": "Named standing point, from the building jobs or the saved site approach"
+  },
+  "playback": "Indices are zero-based per sprite. Zero duration holds a still. Frames affect rendering only.",
+  "sprites": {
+    "lodge-saw": {
+      "origin": [
+        12,
+        16
+      ],
+      "placement": {
+        "buildingVariant": "lodge",
+        "buildingStage": "complete",
+        "attachment": "cuttingBlock",
+        "workerTarget": "cut"
+      },
+      "frames": [
+        [
+          0,
+          0,
+          24,
+          26
+        ],
+        [
+          24,
+          0,
+          24,
+          26
+        ],
+        [
+          48,
+          0,
+          24,
+          26
+        ],
+        [
+          72,
+          0,
+          24,
+          26
+        ]
+      ],
+      "clips": {
+        "cutting": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "durationMs": [
+            140,
+            100,
+            100,
+            140
+          ],
+          "reducedMotionFrame": 1,
+          "loop": true
+        }
+      },
+      "binding": {
+        "state": "active lodge work at the saved worker target",
+        "clock": "elapsed visual time in the cutting leg",
+        "identity": [
+          "loadId",
+          "workerId",
+          "siteId"
+        ],
+        "cargo": "the actual source glyph remains its owner\u2019s cargo until cutting settles"
+      }
+    },
+    "storehouse-hoist": {
+      "origin": [
+        11,
+        0
+      ],
+      "placement": {
+        "buildingVariant": "storehouse",
+        "buildingStage": "complete",
+        "attachment": "hoistPulley",
+        "workerTarget": "load"
+      },
+      "frames": [
+        [
+          0,
+          26,
+          24,
+          26
+        ],
+        [
+          24,
+          26,
+          24,
+          26
+        ],
+        [
+          48,
+          26,
+          24,
+          26
+        ],
+        [
+          72,
+          26,
+          24,
+          26
+        ],
+        [
+          96,
+          26,
+          24,
+          26
+        ]
+      ],
+      "clips": {
+        "parked": {
+          "frames": [
+            0
+          ],
+          "durationMs": [
+            0
+          ],
+          "reducedMotionFrame": 0,
+          "loop": false
+        },
+        "loading": {
+          "frames": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "durationMs": [
+            160,
+            170,
+            170,
+            230
+          ],
+          "reducedMotionFrame": 2,
+          "loop": false
+        },
+        "unloading": {
+          "frames": [
+            4,
+            3,
+            2,
+            1
+          ],
+          "durationMs": [
+            160,
+            170,
+            170,
+            230
+          ],
+          "reducedMotionFrame": 2,
+          "loop": false
+        }
+      },
+      "binding": {
+        "state": "parked until the storehouse owns a load at the hoist",
+        "clock": "elapsed visual time in the saved loading or unloading leg",
+        "identity": [
+          "loadId",
+          "siteId"
+        ],
+        "cargo": "the suspended crate represents the same load during pulley ownership"
+      }
+    },
+    "tower-draw": {
+      "origin": [
+        10,
+        5
+      ],
+      "placement": {
+        "buildingVariant": "water-tower",
+        "buildingStage": "complete",
+        "attachment": "tapOutlet",
+        "workerTarget": "drink"
+      },
+      "frames": [
+        [
+          0,
+          52,
+          24,
+          26
+        ],
+        [
+          24,
+          52,
+          24,
+          26
+        ],
+        [
+          48,
+          52,
+          24,
+          26
+        ],
+        [
+          72,
+          52,
+          24,
+          26
+        ]
+      ],
+      "clips": {
+        "pouring": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "durationMs": [
+            110,
+            180,
+            180,
+            120
+          ],
+          "reducedMotionFrame": 2,
+          "loop": false
+        }
+      },
+      "binding": {
+        "state": "the reserved cup is beneath the tap, before pickup",
+        "clock": "elapsed visual time in the saved pour leg",
+        "identity": [
+          "cupId",
+          "workerId",
+          "siteId"
+        ],
+        "cargo": "use the painted cup until the same cup transfers to the carrier"
+      }
+    },
+    "house-copper-sleep": {
+      "origin": [
+        16,
+        5
+      ],
+      "placement": {
+        "buildingVariant": "house-copper",
+        "buildingStage": "complete",
+        "attachment": "sleepWindow",
+        "workerTarget": "sleep"
+      },
+      "frames": [
+        [
+          0,
+          78,
+          24,
+          26
+        ],
+        [
+          24,
+          78,
+          24,
+          26
+        ],
+        [
+          48,
+          78,
+          24,
+          26
+        ],
+        [
+          72,
+          78,
+          24,
+          26
+        ]
+      ],
+      "clips": {
+        "occupied": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "durationMs": [
+            620,
+            510,
+            720,
+            580
+          ],
+          "reducedMotionFrame": 1,
+          "loop": true
+        }
+      },
+      "binding": {
+        "state": "a saved sleep reservation has an occupant indoors",
+        "clock": "elapsed visual time since the occupant entered",
+        "identity": [
+          "residentId",
+          "siteId"
+        ]
+      }
+    },
+    "house-moss-sleep": {
+      "origin": [
+        5,
+        5
+      ],
+      "placement": {
+        "buildingVariant": "house-moss",
+        "buildingStage": "complete",
+        "attachment": "sleepWindow",
+        "workerTarget": "sleep"
+      },
+      "frames": [
+        [
+          0,
+          104,
+          24,
+          26
+        ],
+        [
+          24,
+          104,
+          24,
+          26
+        ],
+        [
+          48,
+          104,
+          24,
+          26
+        ],
+        [
+          72,
+          104,
+          24,
+          26
+        ]
+      ],
+      "clips": {
+        "occupied": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "durationMs": [
+            620,
+            510,
+            720,
+            580
+          ],
+          "reducedMotionFrame": 1,
+          "loop": true
+        }
+      },
+      "binding": {
+        "state": "a saved sleep reservation has an occupant indoors",
+        "clock": "elapsed visual time since the occupant entered",
+        "identity": [
+          "residentId",
+          "siteId"
+        ]
+      }
+    },
+    "survey-pegs": {
+      "origin": [
+        12,
+        18
+      ],
+      "placement": {
+        "siteAttachment": "groundOrigin",
+        "workerTarget": "survey"
+      },
+      "frames": [
+        [
+          0,
+          130,
+          24,
+          26
+        ],
+        [
+          24,
+          130,
+          24,
+          26
+        ],
+        [
+          48,
+          130,
+          24,
+          26
+        ],
+        [
+          72,
+          130,
+          24,
+          26
+        ]
+      ],
+      "clips": {
+        "surveying": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "durationMs": [
+            700,
+            700,
+            700,
+            900
+          ],
+          "reducedMotionFrame": 3,
+          "loop": false
+        },
+        "marked": {
+          "frames": [
+            3
+          ],
+          "durationMs": [
+            0
+          ],
+          "reducedMotionFrame": 3,
+          "loop": false
+        }
+      },
+      "binding": {
+        "state": "the saved tower site is being surveyed or awaits construction",
+        "clock": "elapsed visual time in the saved survey leg",
+        "identity": [
+          "siteId"
+        ]
+      }
+    }
+  }
+}

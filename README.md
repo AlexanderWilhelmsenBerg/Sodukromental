@@ -8,6 +8,8 @@ The Phase 2 debug build adds branching ecology hatches, living pixel villages an
 
 Phase 3 gives each resident a personal neural policy for choosing work, neighbors and routes across the colony. Residents can develop different building, fetching and social habits as they live among the letter-built homes. The planned Library overview lists puzzle IDs with scraping problems and explains what can still be played offline. [Creature decisions and habits](docs/phase-3-creature-decisions.md) · [Living colony and full-screen rain](docs/phase-3-living-colony.md) · [Scrape results overview](docs/phase-3-library.md#scrape-results-overview)
 
+Phase 4 has prepared pixel art for the settlement, from a woven nest and two different cottages to a canal cistern and a hilltop observatory. Its implementation plan joins the roaming colony, individual creature habits and offline Library diagnostics in the next Android debug handoff. [Building art and previews](docs/phase-4-building-art.md) · [Phase 4 milestones and playable slices](docs/phase-4-delivery-plan.md)
+
 ## Run locally
 
 Use Flutter 3.44.4 with Dart 3.12.2 and JDK 21. The Android build uses SDK 36. On a configured Android host, run the following from the repository root.

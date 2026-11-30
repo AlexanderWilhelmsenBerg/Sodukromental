@@ -48,6 +48,10 @@ Derive the primary action from Hallmark Hum’s tactile button. Give it a solid 
 
 Use two top-level destinations, **Sudoku** and **Colony**, with Settings accessible from either. Preserve the player’s scroll and selection when switching destinations. The board and a single active creature action give the play screen its visual focus.
 
+## Settlement art
+
+Phase 4 uses two house silhouettes, working village buildings and four expedition landmarks. Seat the resident’s feet at the approach point, align the carried object with the building’s tool, and use the stored ground pivot when switching construction stages. On a phone, a player should be able to tell where to cut timber, sleep and drink without opening Colony jobs. [Pixel-art inventory and preview](docs/phase-4-building-art.md)
+
 ## Motion and layout validation
 
 Snap pixel sprites and their attachment points at whole-pixel scales. Keep markings and legs individually poseable. Use an outline, texture, or symbol for each rule clue so it remains identifiable under color-vision changes. Place creature reactions on reachable open ground or at the edge of a cell to keep digits legible.

@@ -1,0 +1,1164 @@
+{
+  "schemaVersion": 1,
+  "image": "core.png",
+  "nativeScale": 1,
+  "cell": [
+    48,
+    48
+  ],
+  "coordinates": {
+    "origin": "top-left",
+    "x": "right",
+    "y": "down",
+    "units": "native pixels",
+    "rectangles": "[x,y,width,height] with exclusive right and bottom edges",
+    "points": "[x,y] measured from the local sprite origin",
+    "frames": "atlas rectangles",
+    "footprint": "solid ground-contact rectangle",
+    "cover": "local area under or immediately behind the visible structure",
+    "foot": "place this local bottom-ground pivot at the world plot",
+    "access": "reachable standing point outside the ground-contact rectangle",
+    "door": "visible threshold, or null for buildings without an entrance"
+  },
+  "source": {
+    "credit": "Sodukromental project — original pixel art drawn for the game",
+    "license": "Project asset supplied for use in Sodukromental",
+    "path": "tools/art/draw_core_buildings.py",
+    "method": "Hand-authored integer-coordinate pixels, lines and polygon clusters"
+  },
+  "palette": {
+    "ink": "#292A30",
+    "deep": "#453438",
+    "bark": "#5F4137",
+    "woodDark": "#804D37",
+    "wood": "#A66A47",
+    "woodLight": "#CF915B",
+    "woodGold": "#EDBA79",
+    "brickDark": "#8A5148",
+    "brick": "#BB6B56",
+    "brickLight": "#D9916E",
+    "blush": "#F8C0B0",
+    "ivory": "#FBF0D0",
+    "wall": "#F0CEA0",
+    "wallShade": "#D5A478",
+    "sand": "#BD8D66",
+    "earth": "#B79C6C",
+    "earthLight": "#D9BC8A",
+    "stoneDark": "#555461",
+    "stone": "#797584",
+    "stoneLight": "#A39C9C",
+    "chalk": "#D1C4B4",
+    "slateDark": "#34434A",
+    "slate": "#4D6570",
+    "slateLight": "#6E8790",
+    "tealDark": "#28515B",
+    "teal": "#387E83",
+    "tealLight": "#5EABAE",
+    "water": "#80C8D2",
+    "cyan": "#C5E9F0",
+    "mossDark": "#485431",
+    "moss": "#6D773A",
+    "leaf": "#9C9B43",
+    "pearEdge": "#827615",
+    "pear": "#E6DC53",
+    "wheatDark": "#926033",
+    "wheat": "#C58B40",
+    "wheatLight": "#E9B659",
+    "torch": "#FFE59A",
+    "white": "#FFF7E0",
+    "roseDark": "#853D49",
+    "rose": "#C05A61",
+    "shadow": "#3A36442C",
+    "shadowCore": "#292A3049",
+    "paper": "#FBF6E8",
+    "muted": "#49545D"
+  },
+  "stages": [
+    "foundation",
+    "frame",
+    "complete"
+  ],
+  "variants": {
+    "nest": [
+      "nest"
+    ],
+    "house": [
+      "house-copper",
+      "house-moss"
+    ],
+    "lodge": [
+      "lodge"
+    ],
+    "storehouse": [
+      "storehouse"
+    ],
+    "workshop": [
+      "workshop"
+    ],
+    "village-center": [
+      "village-center"
+    ],
+    "water-tower": [
+      "water-tower"
+    ],
+    "meeting-hall": [
+      "meeting-hall"
+    ],
+    "practice-site": [
+      "practice-site"
+    ],
+    "memorial": [
+      "memorial"
+    ]
+  },
+  "sprites": {
+    "nest": {
+      "buildingId": "nest",
+      "label": "Nest",
+      "access": [
+        23,
+        44
+      ],
+      "door": [
+        23,
+        40
+      ],
+      "footprint": [
+        8,
+        34,
+        33,
+        8
+      ],
+      "cover": [
+        9,
+        19,
+        31,
+        13
+      ],
+      "jobs": {
+        "build": [
+          23,
+          44
+        ],
+        "sleep": [
+          23,
+          44
+        ]
+      },
+      "attachments": {
+        "door": [
+          23,
+          40
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            24,
+            17
+          ]
+        ],
+        "support": [
+          [
+            13,
+            32
+          ],
+          [
+            34,
+            32
+          ]
+        ],
+        "ring": [
+          [
+            24,
+            31
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          0,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          0,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          0,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "house-copper": {
+      "buildingId": "house",
+      "label": "Copper gable",
+      "access": [
+        16,
+        44
+      ],
+      "door": [
+        16,
+        39
+      ],
+      "footprint": [
+        7,
+        34,
+        34,
+        8
+      ],
+      "cover": [
+        9,
+        15,
+        30,
+        10
+      ],
+      "jobs": {
+        "build": [
+          16,
+          44
+        ],
+        "sleep": [
+          16,
+          44
+        ]
+      },
+      "attachments": {
+        "door": [
+          16,
+          39
+        ],
+        "sleepWindow": [
+          27,
+          30
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            21,
+            13
+          ]
+        ],
+        "support": [
+          [
+            10,
+            29
+          ],
+          [
+            32,
+            29
+          ],
+          [
+            38,
+            26
+          ]
+        ],
+        "ring": [
+          [
+            21,
+            20
+          ]
+        ],
+        "beam": [
+          [
+            21,
+            25
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          48,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          48,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          48,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "house-moss": {
+      "buildingId": "house",
+      "label": "Moss-roof cottage",
+      "access": [
+        26,
+        44
+      ],
+      "door": [
+        26,
+        39
+      ],
+      "footprint": [
+        5,
+        34,
+        38,
+        8
+      ],
+      "cover": [
+        7,
+        18,
+        35,
+        10
+      ],
+      "jobs": {
+        "build": [
+          26,
+          44
+        ],
+        "sleep": [
+          26,
+          44
+        ]
+      },
+      "attachments": {
+        "door": [
+          26,
+          39
+        ],
+        "sleepWindow": [
+          12,
+          32
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            21,
+            17
+          ]
+        ],
+        "support": [
+          [
+            8,
+            30
+          ],
+          [
+            36,
+            30
+          ],
+          [
+            42,
+            28
+          ]
+        ],
+        "ring": [
+          [
+            20,
+            22
+          ]
+        ],
+        "beam": [
+          [
+            23,
+            27
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          96,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          96,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          96,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "lodge": {
+      "buildingId": "lodge",
+      "label": "Cutting lodge",
+      "access": [
+        16,
+        44
+      ],
+      "door": [
+        16,
+        39
+      ],
+      "footprint": [
+        4,
+        34,
+        40,
+        9
+      ],
+      "cover": [
+        6,
+        15,
+        25,
+        10
+      ],
+      "jobs": {
+        "build": [
+          16,
+          44
+        ],
+        "cut": [
+          24,
+          44
+        ],
+        "timber": [
+          36,
+          44
+        ]
+      },
+      "attachments": {
+        "cuttingBlock": [
+          25,
+          37
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            16,
+            13
+          ]
+        ],
+        "support": [
+          [
+            6,
+            28
+          ],
+          [
+            27,
+            28
+          ]
+        ],
+        "beam": [
+          [
+            16,
+            23
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          144,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          144,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          144,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "storehouse": {
+      "buildingId": "storehouse",
+      "label": "Hoist storehouse",
+      "access": [
+        23,
+        44
+      ],
+      "door": [
+        23,
+        40
+      ],
+      "footprint": [
+        6,
+        34,
+        38,
+        8
+      ],
+      "cover": [
+        9,
+        12,
+        30,
+        12
+      ],
+      "jobs": {
+        "build": [
+          23,
+          44
+        ],
+        "load": [
+          24,
+          44
+        ]
+      },
+      "attachments": {
+        "hoistPulley": [
+          43,
+          16
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            20,
+            11
+          ]
+        ],
+        "support": [
+          [
+            9,
+            29
+          ],
+          [
+            34,
+            29
+          ]
+        ],
+        "beam": [
+          [
+            22,
+            27
+          ],
+          [
+            37,
+            12
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          192,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          192,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          192,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "workshop": {
+      "buildingId": "workshop",
+      "label": "Kiln workshop",
+      "access": [
+        33,
+        44
+      ],
+      "door": [
+        33,
+        40
+      ],
+      "footprint": [
+        4,
+        34,
+        39,
+        8
+      ],
+      "cover": [
+        7,
+        15,
+        34,
+        13
+      ],
+      "jobs": {
+        "build": [
+          33,
+          44
+        ],
+        "assemble": [
+          33,
+          44
+        ],
+        "forge": [
+          18,
+          43
+        ]
+      },
+      "attachments": {
+        "forgeMouth": [
+          18,
+          35
+        ],
+        "workbench": [
+          36,
+          34
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            19,
+            15
+          ]
+        ],
+        "support": [
+          [
+            8,
+            29
+          ],
+          [
+            35,
+            29
+          ],
+          [
+            41,
+            33
+          ]
+        ],
+        "beam": [
+          [
+            21,
+            24
+          ],
+          [
+            34,
+            27
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          240,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          240,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          240,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "village-center": {
+      "buildingId": "village-center",
+      "label": "Canopy square",
+      "access": [
+        24,
+        44
+      ],
+      "door": null,
+      "footprint": [
+        3,
+        32,
+        42,
+        10
+      ],
+      "cover": [
+        7,
+        15,
+        36,
+        10
+      ],
+      "jobs": {
+        "build": [
+          24,
+          44
+        ],
+        "gather": [
+          24,
+          44
+        ],
+        "socialWest": [
+          10,
+          44
+        ],
+        "socialEast": [
+          38,
+          43
+        ]
+      },
+      "attachments": {
+        "fountainSpout": [
+          25,
+          30
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            24,
+            14
+          ]
+        ],
+        "support": [
+          [
+            8,
+            30
+          ],
+          [
+            38,
+            29
+          ]
+        ],
+        "beam": [
+          [
+            24,
+            23
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          288,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          288,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          288,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "water-tower": {
+      "buildingId": "water-tower",
+      "label": "Water tower",
+      "access": [
+        31,
+        43
+      ],
+      "door": null,
+      "footprint": [
+        8,
+        35,
+        31,
+        7
+      ],
+      "cover": [
+        10,
+        8,
+        27,
+        16
+      ],
+      "jobs": {
+        "build": [
+          31,
+          43
+        ],
+        "drink": [
+          31,
+          43
+        ],
+        "fill": [
+          31,
+          43
+        ],
+        "survey": [
+          23,
+          44
+        ]
+      },
+      "attachments": {
+        "tapOutlet": [
+          33,
+          32
+        ],
+        "gauge": [
+          27,
+          16
+        ],
+        "dripBasin": [
+          33,
+          36
+        ]
+      },
+      "sockets": {
+        "support": [
+          [
+            12,
+            32
+          ],
+          [
+            34,
+            32
+          ]
+        ],
+        "ring": [
+          [
+            23,
+            20
+          ]
+        ],
+        "beam": [
+          [
+            23,
+            29
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          336,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          336,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          336,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "meeting-hall": {
+      "buildingId": "meeting-hall",
+      "label": "Meeting hall",
+      "access": [
+        23,
+        44
+      ],
+      "door": [
+        23,
+        39
+      ],
+      "footprint": [
+        2,
+        34,
+        43,
+        9
+      ],
+      "cover": [
+        4,
+        15,
+        40,
+        14
+      ],
+      "jobs": {
+        "build": [
+          23,
+          44
+        ],
+        "meet": [
+          23,
+          44
+        ],
+        "assemble": [
+          23,
+          44
+        ]
+      },
+      "attachments": {
+        "door": [
+          23,
+          39
+        ],
+        "flag": [
+          24,
+          1
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            18,
+            22
+          ],
+          [
+            30,
+            17
+          ]
+        ],
+        "support": [
+          [
+            6,
+            31
+          ],
+          [
+            15,
+            28
+          ],
+          [
+            31,
+            27
+          ],
+          [
+            39,
+            32
+          ]
+        ],
+        "beam": [
+          [
+            12,
+            26
+          ],
+          [
+            34,
+            25
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          384,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          384,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          384,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "practice-site": {
+      "buildingId": "practice-site",
+      "label": "Practice rail",
+      "access": [
+        24,
+        44
+      ],
+      "door": null,
+      "footprint": [
+        4,
+        30,
+        41,
+        12
+      ],
+      "cover": [
+        9,
+        25,
+        31,
+        8
+      ],
+      "jobs": {
+        "build": [
+          24,
+          44
+        ],
+        "practice": [
+          24,
+          44
+        ],
+        "fit": [
+          24,
+          44
+        ]
+      },
+      "attachments": {
+        "fittingRail": [
+          24,
+          29
+        ]
+      },
+      "sockets": {
+        "beam": [
+          [
+            24,
+            28
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          432,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          432,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          432,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "memorial": {
+      "buildingId": "memorial",
+      "label": "Colony memorial",
+      "access": [
+        24,
+        44
+      ],
+      "door": null,
+      "footprint": [
+        7,
+        34,
+        35,
+        8
+      ],
+      "cover": [
+        17,
+        16,
+        15,
+        20
+      ],
+      "jobs": {
+        "build": [
+          24,
+          44
+        ],
+        "honor": [
+          24,
+          44
+        ],
+        "assemble": [
+          24,
+          44
+        ]
+      },
+      "attachments": {
+        "inlay": [
+          25,
+          24
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            25,
+            14
+          ]
+        ],
+        "support": [
+          [
+            18,
+            26
+          ],
+          [
+            31,
+            28
+          ]
+        ],
+        "beam": [
+          [
+            24,
+            33
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          480,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          480,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          480,
+          96,
+          48,
+          48
+        ]
+      }
+    }
+  }
+}
