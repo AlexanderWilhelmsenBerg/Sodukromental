@@ -6,7 +6,7 @@ The **Sudoku** tab opens independently of the colony. Browse the Logic Masters D
 
 The Phase 2 debug build adds branching ecology hatches, living pixel villages and native offline solving tools. Residents fetch digits, carry torches along earned paths and build with letters from the screen. After classic 9×9, a Renban worm introduces the first variant with a practice example. [Phase 2 playtest guide](docs/phase-2-debug-handoff.md)
 
-Phase 3 specifies two-dimensional roaming, letter-built homes across the screen, full-screen rain and an on-device experiment in learned creature habits. The planned Library overview lists puzzle IDs with scraping problems and explains what can still be played offline. [Living colony specification](docs/phase-3-living-colony.md) · [Scrape results overview](docs/phase-3-library.md#scrape-results-overview)
+Phase 3 gives each resident a personal neural policy for choosing work, neighbors and routes across the colony. Residents can develop different building, fetching and social habits as they live among the letter-built homes. The planned Library overview lists puzzle IDs with scraping problems and explains what can still be played offline. [Creature decisions and habits](docs/phase-3-creature-decisions.md) · [Living colony and full-screen rain](docs/phase-3-living-colony.md) · [Scrape results overview](docs/phase-3-library.md#scrape-results-overview)
 
 ## Run locally
 

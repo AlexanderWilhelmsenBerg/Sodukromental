@@ -10,7 +10,7 @@ After prestige, the companion can be invited to the app’s home screen or Libra
 
 ## Learning and roaming
 
-Use a small saved learning model. Each distinct puzzle the companion helps clear adds one shared clear, keyed by run and encounter. A contribution can be carrying a digit the player places, delivering a reveal torch, or finishing a required project for that puzzle. In its profile, **Good job** can remember the type of the last completed task once per encounter. Use that preference to choose between equal-priority jobs, with player orders and required torches still taking precedence.
+The retained companion keeps the personal activity and route preferences it learned as an ordinary resident. Using those preferences on the Colony screen starts before prestige. Shared clears unlock additional companion behaviors. Each distinct puzzle the companion helps clear adds one shared clear, keyed by run and encounter. A contribution can be carrying a digit the player places, delivering a reveal torch, or finishing a required project for that puzzle. In its profile, **Good job** can remember the type of the last completed task once per encounter. Use that preference to choose between equal-priority jobs, with player orders and required torches still taking precedence. [Individual decisions and learning](phase-3-creature-decisions.md)
 
 | Provisional milestone | Behavior |
 | --- | --- |
@@ -20,7 +20,7 @@ Use a small saved learning model. Each distinct puzzle the companion helps clear
 
 The first campaign Halo clear also unlocks [Library torchbearer visits](phase-2-sudoku-library.md#fog-palette-and-visible-edges) for available residents. This in-app task uses the setter’s existing light and has its own visibility toggle. General companion roaming follows the retained-companion milestones above.
 
-Use visible UI events, known inventory, and the saved habit record. Its personality remains recognizable even as its routines improve. Roaming uses predefined waypoints outside puzzle cells and controls and pauses while the companion has priority work. A reduced-motion setting can show it waiting at its arrival point. Keep in-app visits available on Android, iOS, Windows, and Linux.
+Use visible UI events, known inventory, and the saved habit record. Its personality remains recognizable even as its routines improve. On visits to other app screens the companion uses that screen’s predefined safe waypoints and pauses while it has priority work. In the Colony it chooses routes through the shared two-dimensional world. A reduced-motion setting can show it waiting at its arrival point. Keep in-app visits available on Android, iOS, Windows, and Linux.
 
 ## Speech bubbles
 
