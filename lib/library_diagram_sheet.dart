@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'hum.dart';
 import 'library_digest.dart';
 import 'library_models.dart';
 import 'library_store.dart';
@@ -516,11 +517,6 @@ class _LibraryDiagramSheetState extends State<LibraryDiagramSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          cell == null
-              ? 'Select a cell in the diagram.'
-              : 'Row ${cell ~/ _size + 1}, column ${cell % _size + 1}${locked ? ' · Printed cell locked' : ''}',
-        ),
         GridView.count(
           crossAxisCount: _size <= 9 ? 3 : 4,
           shrinkWrap: true,
@@ -537,6 +533,10 @@ class _LibraryDiagramSheetState extends State<LibraryDiagramSheet> {
             for (var value = 1; value <= _size; value++)
               FilledButton.tonal(
                 key: ValueKey('worksheet-digit-$value'),
+                style: FilledButton.styleFrom(
+                  textStyle: const TextStyle(fontFamily: Hum.digitFont),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                ),
                 onPressed: cell == null || locked ? null : () => _write(value),
                 child: Text('$value'),
               ),
@@ -581,6 +581,11 @@ class _LibraryDiagramSheetState extends State<LibraryDiagramSheet> {
             ),
           ],
         ),
+        Text(
+          cell == null
+              ? 'Select a cell in the diagram.'
+              : 'Row ${cell ~/ _size + 1}, column ${cell % _size + 1}${locked ? ' · Printed cell locked' : ''}',
+        ),
       ],
     );
   }
@@ -606,22 +611,18 @@ class _LibraryDiagramSheetState extends State<LibraryDiagramSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.puzzle.entry.title,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    Text('By ${widget.puzzle.entry.author}'),
-                    if (_aligning)
-                      const Text(
-                        'Use one square grid with digits from 1 to its size. Set both corners and check the overlay.',
-                      ),
-                    const SizedBox(height: 8),
                     LayoutBuilder(
                       builder: (context, constraints) =>
                           _image(snapshot.requireData, constraints.maxWidth),
                     ),
                     const SizedBox(height: 8),
                     if (_aligning) _alignmentTools() else _playTools(),
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.puzzle.entry.title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text('By ${widget.puzzle.entry.author}'),
                     if (widget.puzzle.entry.rules.isNotEmpty)
                       ExpansionTile(
                         tilePadding: EdgeInsets.zero,

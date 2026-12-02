@@ -43,6 +43,10 @@ void _solve(Campaign campaign, DateTime time) {
 void _advanceThrough(Campaign campaign, String target, DateTime time) {
   var cursor = time;
   while (campaign.board.id != target) {
+    if (campaign.board.id == 'growth-9') {
+      expect(campaign.skipShatterAnimation(), isTrue);
+      expect(campaign.sortRemainingShatter(), isTrue);
+    }
     expect(campaign.advance(), isTrue, reason: campaign.board.id);
     _solve(campaign, cursor);
     cursor = cursor.add(const Duration(minutes: 15));

@@ -4,17 +4,26 @@ import 'boards.dart';
 import 'construction.dart';
 import 'creature_social.dart';
 import 'creatures.dart';
+import 'resident_policy.dart';
 
 export 'boards.dart';
 export 'construction.dart';
 export 'creature_social.dart';
 export 'creatures.dart' show MaterialRole, TaskKind;
+export 'resident_policy.dart'
+    show
+        ResidentActivity,
+        ResidentActivityOption,
+        ResidentPolicyView,
+        ResidentRouteOption;
 
 part 'campaign_save.dart';
 part 'campaign_construction.dart';
 part 'campaign_weather.dart';
+part 'campaign_needs.dart';
 part 'campaign_domain.dart';
 part 'campaign_social.dart';
+part 'campaign_neural.dart';
 
 enum GravityDirection { up, right, down, left }
 
@@ -220,6 +229,7 @@ class _Progress {
   _Tile? stashTile;
   CreatureReaction? reaction;
   bool openingRequested = false;
+  bool openingCueSeen = false;
   bool cleared = false;
   bool fragmentEarned = false;
   int? idleOfferAfter;
@@ -246,6 +256,7 @@ class Campaign {
   int _designed = 0;
   int _clock;
   final weather = ColonyWeather();
+  final _needs = _ColonyNeeds();
   int _fragments = 0;
   int _noticeSequence = 0;
   int get fragments => _fragments;
@@ -305,6 +316,7 @@ class Campaign {
   final _socialMoments = <SocialMoment>[];
   int _socialActiveMs = 0;
   int _lastSocialOpportunityAt = -8000;
+  final _nextSocialAt = <String, int>{};
   final _socialHandoffJobs = <String>{};
   final _torchCrew = <String, List<String>>{};
   final _seenLessons = <String>{};
@@ -322,6 +334,7 @@ class Campaign {
   final _nurtureCommands = <String, String>{};
   final _discoveryCommands = <String, String>{};
   final _lastWorkerTask = <String, TaskKind>{};
+  final _residentPolicy = _ResidentPolicyState();
   Creature? _companion;
   String? _returnBoard;
   late _Progress _current;
@@ -388,8 +401,11 @@ class Campaign {
     for (var digit = 1; digit <= board.size; digit++)
       if (_trayCount(digit) > 0) digit: _trayCount(digit),
   });
+  bool _isSortedTile(_Tile tile) =>
+      _shatter?.fragments[tile.id]?.state != ShatterFragmentState.unsorted;
+
   int _trayCount(int digit) =>
-      (_current.stock[digit]?.length ?? 0) +
+      (_current.stock[digit]?.where(_isSortedTile).length ?? 0) +
       _current.offers
           .where((offer) => offer.idle && offer.digit == digit)
           .fold<int>(0, (count, offer) => count + offer.count);
@@ -402,7 +418,7 @@ class Campaign {
   Map<int, List<String>> get trayTileIds => Map.unmodifiable({
     for (final digit in tray.keys)
       digit: List<String>.unmodifiable([
-        ...?_current.stock[digit]?.map((tile) => tile.id),
+        ...?_current.stock[digit]?.where(_isSortedTile).map((tile) => tile.id),
         for (final offer in _current.offers.where(
           (offer) => offer.idle && offer.digit == digit,
         ))
@@ -428,6 +444,14 @@ class Campaign {
   bool get sliding =>
       board.id == 'opening' && !cleared && _current.tokens.isEmpty;
   bool get tutorialReady => sliding && _validSlide();
+  bool get openingCueSeen => _current.openingCueSeen;
+  bool markOpeningCueSeen() {
+    if (!tutorialReady || _current.openingCueSeen) return false;
+    _current.openingCueSeen = true;
+    _changed();
+    return true;
+  }
+
   int get tutorialTokens =>
       board.id == 'opening' ? 3 - _current.tokens.length : 0;
   Set<int> get usedTutorialTokens => Set.unmodifiable(_current.tokens);
@@ -699,6 +723,7 @@ class Campaign {
         0,
         _companion?.isAmoeba == true ? _companion! : Creature.amoeba(seed),
       );
+      _decisionPolicy(_creatures.first);
     }
     _current.openingRequested = true;
     _current.queue.add(
@@ -736,9 +761,10 @@ class Campaign {
   bool place(int index, int digit) {
     if (!_validPlacement(index, digit)) return false;
     final stock = _current.stock[digit];
-    if (stock != null && stock.isNotEmpty) {
+    final available = stock?.indexWhere(_isSortedTile) ?? -1;
+    if (stock != null && available >= 0) {
       if (_wrongInFog(index, digit)) return _rejectFog(index, digit);
-      _place(index, digit, stock.removeAt(0));
+      _place(index, digit, stock.removeAt(available));
       return true;
     }
     final idle = _current.offers
@@ -748,6 +774,10 @@ class Campaign {
   }
 
   bool placeTile(int index, String id) {
+    if (_shatter?.fragments[id]?.state == ShatterFragmentState.unsorted &&
+        board.id != 'renban') {
+      return false;
+    }
     for (final entry in _current.stock.entries) {
       final position = entry.value.indexWhere((tile) => tile.id == id);
       if (position < 0) continue;
@@ -821,6 +851,13 @@ class Campaign {
           ..heldOffer = null
           ..heldSince = null;
     }
+    if (offer.idle) {
+      settleResidentActivity(
+        offer.workerId,
+        offer.id,
+        outcome: board.fog == FogKind.none ? 1 : 0,
+      );
+    }
     if (_wrongInFog(index, offer.digit)) {
       _putStock(offer.digit, [tile]);
       return _rejectFog(index, offer.digit);
@@ -850,7 +887,10 @@ class Campaign {
     final old = _current.cells[index];
     final oldTile = _current.tiles.remove(index);
     final notes = _current.notes.remove(index) ?? <int>{};
-    if (oldTile != null) _putStock(old, [oldTile]);
+    if (oldTile != null) {
+      _putStock(old, [oldTile]);
+      _recordDisplacedFragment(oldTile.id);
+    }
     _current.reaction = null;
     _current.cells[index] = digit;
     _current.tiles[index] = tile;
@@ -942,7 +982,17 @@ class Campaign {
       final placed = _current.tiles.remove(move.index);
       if (placed != null) _putStock(digit, [placed]);
       _current.cells[move.index] = move.oldDigit;
-      if (tile != null) _current.tiles[move.index] = tile;
+      if (tile != null) {
+        _current.tiles[move.index] = tile;
+        final restored = _shatter?.fragments[tile.id];
+        if (restored != null) {
+          _shatter!.fragments[tile.id] = ShatterFragment(
+            tile.id,
+            restored.digit,
+            ShatterFragmentState.placed,
+          );
+        }
+      }
       _current.notes.remove(move.index);
       if (move.notes.isNotEmpty)
         _current.notes[move.index] = move.notes.toSet();
@@ -1057,8 +1107,10 @@ class Campaign {
   String _cellName(int index) =>
       'row ${index ~/ board.size + 1}, column ${index % board.size + 1}';
 
+  bool get canTilt => board.gravity || showShatterScene && cleared;
+
   bool tilt(GravityDirection direction) {
-    if (!board.gravity || _current.gravity == direction) return false;
+    if (!canTilt || _current.gravity == direction) return false;
     _current.gravity = direction;
     _changed();
     return true;
@@ -1089,7 +1141,15 @@ class Campaign {
         .fold<int>(0, (sum, request) => sum + request.count);
     return math.max(
       0,
-      board.size - placed - _trayCount(digit) - _reservedDigits(digit) - queued,
+      board.size -
+          placed -
+          _trayCount(digit) -
+          _reservedDigits(digit) -
+          queued -
+          (_current.stock[digit]
+                  ?.where((tile) => !_isSortedTile(tile))
+                  .length ??
+              0),
     );
   }
 
@@ -1254,14 +1314,19 @@ class Campaign {
         worker.workProfile.offerExtensionMs,
       );
 
-  void _dispatch() {
+  void _dispatch({bool visible = true}) {
     if (_current.queue.isEmpty && _materialQueue.isEmpty) return;
     final inUse = jobs.map((job) => job.workerId).toSet();
     for (final worker in _workingCreatures) {
       if (inUse.length >= _fieldPostLimit) break;
       if (inUse.contains(worker.id)) continue;
-      final available = [..._current.queue, ..._materialQueue];
-      if (available.isEmpty) break;
+      final available = [
+        for (final request in [..._current.queue, ..._materialQueue])
+          if (_residentPolicy.houseRequests[request.id] == null ||
+              _residentPolicy.houseRequests[request.id] == worker.id)
+            request,
+      ];
+      if (available.isEmpty) continue;
       var best = available.first;
       var bestScore = _requestScore(best, worker);
       for (final request in available.skip(1)) {
@@ -1289,6 +1354,7 @@ class Campaign {
           continue;
         }
       }
+      if (!_startAuthorizedJob(worker.id, best, visible: visible)) continue;
       final idleOffer = _current.offers
           .where((offer) => offer.idle && offer.workerId == worker.id)
           .firstOrNull;
@@ -1357,16 +1423,17 @@ class Campaign {
     final explicit = request.tileId == null
         ? const <String>[]
         : [request.tileId!];
-    final captured =
-        _shatter?.fragments.values
-            .where(
-              (fragment) =>
-                  fragment.digit == digit &&
-                  fragment.state == ShatterFragmentState.captured,
-            )
-            .take(math.max(0, count - explicit.length))
-            .toList() ??
-        const <ShatterFragment>[];
+    final captured = board.id == 'renban'
+        ? _shatter?.fragments.values
+                  .where(
+                    (fragment) =>
+                        fragment.digit == digit &&
+                        fragment.state == ShatterFragmentState.captured,
+                  )
+                  .take(math.max(0, count - explicit.length))
+                  .toList() ??
+              const <ShatterFragment>[]
+        : const <ShatterFragment>[];
     for (final fragment in captured) {
       _shatter!.fragments[fragment.tileId] = ShatterFragment(
         fragment.tileId,
@@ -1387,6 +1454,7 @@ class Campaign {
   }
 
   void _releaseOffer(DigitOffer offer) {
+    if (offer.idle) settleResidentActivity(offer.workerId, offer.id);
     _current.offers.remove(offer);
     _putStock(offer.digit, [
       for (final tile in offer._tiles)
@@ -1410,6 +1478,9 @@ class Campaign {
   }
 
   void _settle(ColonyJob job, {required bool offline}) {
+    if (job.kind == TaskKind.building) {
+      _creditResidentHousing(job.request, offline: offline);
+    }
     _materialJobs.remove(job);
     _current.jobs.remove(job);
     _worker(job.workerId)?.memory.recordTask(runId, board.id, job.kind);
@@ -1509,45 +1580,6 @@ class Campaign {
       worker.memory.recordTask(runId, stage.id, TaskKind.building);
       worker.memory.recordClear(runId, stage.id);
       _almanacCrews.putIfAbsent(stage.id, () => {})[worker.id] = worker.name;
-    }
-  }
-
-  void _offerFavorite() {
-    if (!_cleared.contains('growth-5') ||
-        cleared ||
-        libraryChallenge && board.fog != FogKind.none ||
-        _current.jobs.isNotEmpty ||
-        _materialJobs.isNotEmpty ||
-        _current.queue.isNotEmpty ||
-        _materialQueue.isNotEmpty ||
-        _current.offers.isNotEmpty ||
-        _clock < (_current.idleOfferAfter ?? 0))
-      return;
-    for (final worker in _workingCreatures) {
-      final stock = _current.stock[worker.favorite];
-      if (stock == null || stock.isEmpty) continue;
-      final tile = stock.removeAt(0);
-      _current.offers.add(
-        DigitOffer._(
-          _id('favorite'),
-          worker.favorite,
-          [tile],
-          worker.id,
-          _clock + _offerMs(worker),
-          idle: true,
-        ),
-      );
-      _current.idleOfferAfter = _clock + 12000;
-      if (antics != Antics.off && _current.reaction == null) {
-        _current.reaction = CreatureReaction(
-          worker.id,
-          -1,
-          worker.favorite,
-          ReactionKind.flock,
-          _clock + 1000,
-        );
-      }
-      break;
     }
   }
 
@@ -1695,7 +1727,7 @@ class Campaign {
       }
       if (offline) producer.nextAt += target - productiveEnd;
     }
-    _dispatch();
+    _dispatch(visible: weatherDelta > 0);
     var expired = 0;
     while (true) {
       final dueJobs =
@@ -1722,11 +1754,15 @@ class Campaign {
       } else if (job != null) {
         _clock = math.max(_clock, job.dueAt);
         _settle(job, offline: offline);
+        if (weatherDelta > 0) _visibleTripComplete(job.workerId);
         trips++;
       }
-      _dispatch();
+      _dispatch(visible: weatherDelta > 0);
     }
-    final constructionChanged = _advanceConstruction(target);
+    final constructionChanged = _advanceConstruction(
+      target,
+      visible: weatherDelta > 0,
+    );
     _clock = target;
     final recalled =
         _current.stashDue != null &&
@@ -1735,19 +1771,27 @@ class Campaign {
     final acted = _settleReaction();
     if (!offline) {
       _restockNow();
-      _dispatch();
-      _offerFavorite();
+      _dispatch(visible: weatherDelta > 0);
     } else {
       resumeSummary = trips + producedDna + producedRna == 0
           ? null
           : 'While away: $trips trips, +$producedDna DNA, +$producedRna RNA.';
     }
+    final previousWatered = weather.watered;
     final weatherChanged = weather._advance(weatherDelta, this);
+    final careChanged = _advanceCare(
+      weatherDelta,
+      previousWatered: previousWatered,
+    );
+    if (weatherDelta > 0 && villageNeedsActive) _supplyTower();
     final socialChanged = _advanceSocial(
       weatherDelta,
       visible: colonyVisible && !offline,
     );
+    final optionalChanged = weatherDelta > 0 && _residentOptionalWork();
     if (weatherChanged ||
+        optionalChanged ||
+        careChanged ||
         socialChanged ||
         constructionChanged ||
         _serial != serial ||
@@ -1780,6 +1824,11 @@ class Campaign {
     MaterialRole.support: 3,
     MaterialRole.beam: 2,
   });
+  static const _waterTower = ProjectSpec('water-tower', 'Water tower', {
+    MaterialRole.support: 2,
+    MaterialRole.ring: 1,
+    MaterialRole.beam: 1,
+  });
   static const _practiceSite = ProjectSpec('practice-site', 'Practice site', {
     MaterialRole.beam: 1,
   });
@@ -1798,6 +1847,7 @@ class Campaign {
     if (_cleared.contains('growth-5')) _nest,
     if (_cleared.contains('growth-7')) ...[_house, _storehouse],
     if (_cleared.contains('growth-8')) _workshop,
+    if (_needs.towerAccepted || _built.containsKey('water-tower')) _waterTower,
     if (_orderProgress[SettlementOrder.build]?.accepted == true &&
         _orderProgress[SettlementOrder.build]?.completed != true &&
         const {'house', 'storehouse', 'workshop'}.every(_built.containsKey))
@@ -1815,16 +1865,21 @@ class Campaign {
   ];
 
   MaterialGlyph _reserveGlyph(MaterialRole role, {String? preferredId}) {
-    final available = starterGlyphs.where(
-      (item) =>
-          item.role == role &&
-          !reservedSocialGlyphIds.contains(item.id) &&
-          !_claimedGlyphs.contains(item.id) &&
-          !_materialQueue.any(
-            (request) =>
-                request.glyphId == item.id && request.glyphId != preferredId,
-          ),
-    );
+    final available =
+        [
+          ...starterGlyphs,
+          ...residentNoticeGlyphs.where((item) => item.id == preferredId),
+        ].where(
+          (item) =>
+              item.role == role &&
+              !reservedSocialGlyphIds.contains(item.id) &&
+              !_claimedGlyphs.contains(item.id) &&
+              !_materialQueue.any(
+                (request) =>
+                    request.glyphId == item.id &&
+                    request.glyphId != preferredId,
+              ),
+        );
     final starter =
         (preferredId == null
             ? null
@@ -1910,6 +1965,7 @@ class Campaign {
     if (id.startsWith('construction:')) {
       return pauseConstruction(job.projectId!);
     }
+    _creditResidentHousing(job.request, offline: true);
     _materialJobs.remove(job);
     _claimedGlyphs.removeAll(job.glyphs.map((glyph) => glyph.id));
     _dispatch();
@@ -2170,6 +2226,7 @@ class Campaign {
     rna -= price.rna;
     _hatchIds[commandId] = creature.id;
     _creatures.add(creature);
+    _decisionPolicy(creature);
     _dispatch();
     _changed();
     return creature;
@@ -2291,14 +2348,14 @@ class Campaign {
     final candidate = boardsById[id];
     if (candidate == null || !_isAvailable(candidate) || board.id == id)
       return false;
-    if (id == 'renban') {
-      if (_shatter == null) {
-        beginShatter();
-        breakRemaining();
-      } else if (!_shatter!.assembled) {
-        return false;
-      }
+    if (id == 'renban' && needsShatter) {
+      final source = _progress['growth-9'];
+      if (source?.cleared != true || board.id == source!.board.id) return false;
+      _returnBoard = null;
+      _show(source);
+      return true;
     }
+    if (id == 'renban' && _shatter != null) _shatter!.openedRenban = true;
     _returnBoard = null;
     _show(_load(id));
     return true;
@@ -2513,6 +2570,7 @@ class Campaign {
     _materialJobs.clear();
     _claimedGlyphs.clear();
     weather._restore({});
+    _needs._restore({}, const []);
     _built.clear();
     _hallWorkers.clear();
     _shatter = null;
@@ -2527,6 +2585,7 @@ class Campaign {
     _socialMoments.clear();
     _socialActiveMs = 0;
     _lastSocialOpportunityAt = -8000;
+    _nextSocialAt.clear();
     _socialHandoffJobs.clear();
     _torchCrew.clear();
     _residentAddresses.clear();
@@ -2553,6 +2612,7 @@ class Campaign {
     _lastWorkerTask.clear();
     _returnBoard = null;
     _companion = retained;
+    _migrateNeuralPrestige(retained);
     _companionChoice = retained?.id;
     retained?.memory.retained = true;
     this.charter = charter;
@@ -2564,6 +2624,7 @@ class Campaign {
       _creatures.add(
         retained?.isAmoeba == true ? retained! : Creature.amoeba(seed),
       );
+      _decisionPolicy(_creatures.last);
       final opening = _current;
       final carried = <int, List<_Tile>>{};
       for (final entry in opening.tiles.entries) {

@@ -5,6 +5,11 @@ enum SocialMomentKind {
   tussle,
   standOff,
   returnGlyph,
+  chase,
+  walkTogether,
+  hug,
+  ballToss,
+  avoidance,
 }
 
 /// A visual opportunity backed by two owned resident IDs. It never substitutes
@@ -19,6 +24,9 @@ class SocialMoment {
     required this.dueActiveMs,
     this.jobId,
     this.glyphId,
+    this.ballMissed = false,
+    this.decisionId,
+    this.replyId,
   });
 
   final String id;
@@ -29,6 +37,9 @@ class SocialMoment {
   final int dueActiveMs;
   final String? jobId;
   final String? glyphId;
+  final bool ballMissed;
+  final String? decisionId;
+  final String? replyId;
 
   bool involves(String residentId) =>
       firstId == residentId || secondId == residentId;
@@ -42,6 +53,9 @@ class SocialMoment {
     'dueActiveMs': dueActiveMs,
     if (jobId != null) 'jobId': jobId,
     if (glyphId != null) 'glyphId': glyphId,
+    if (ballMissed) 'ballMissed': ballMissed,
+    if (decisionId != null) 'decision': decisionId,
+    if (replyId != null) 'reply': replyId,
   };
 
   factory SocialMoment.fromJson(Map<String, dynamic> json) => SocialMoment(
@@ -53,5 +67,8 @@ class SocialMoment {
     dueActiveMs: json['dueActiveMs'] as int,
     jobId: json['jobId'] as String?,
     glyphId: json['glyphId'] as String?,
+    ballMissed: json['ballMissed'] == true,
+    decisionId: json['decision'] as String?,
+    replyId: json['reply'] as String?,
   );
 }

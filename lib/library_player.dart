@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
 import 'creatures.dart';
+import 'hum.dart';
 import 'library_artwork.dart';
 import 'library_models.dart';
 import 'library_player_controller.dart';
@@ -136,14 +137,22 @@ class _LibraryPlayerState extends State<LibraryPlayer>
       controller.erase();
       return KeyEventResult.handled;
     }
-    if (!controller.alphabetic) {
-      final digit = int.tryParse(key.keyLabel);
-      if (digit != null) {
-        controller.apply('$digit');
+    final label = event.character ?? key.keyLabel;
+    if (!control && controller.mode == LibraryInputMode.value) {
+      final authored = [
+        label,
+        label.toUpperCase(),
+        label.toLowerCase(),
+      ].where(d.symbols.contains).firstOrNull;
+      if (authored != null) {
+        controller.apply(authored);
         return KeyEventResult.handled;
       }
-    } else if (RegExp(r'^[A-Za-z]$').hasMatch(key.keyLabel)) {
-      controller.apply(key.keyLabel);
+    }
+    if (!control &&
+        (int.tryParse(label) != null ||
+            controller.alphabetic && RegExp(r'^[A-Za-z]$').hasMatch(label))) {
+      controller.apply(label);
       return KeyEventResult.handled;
     }
     final mode = switch (key) {
@@ -169,73 +178,22 @@ class _LibraryPlayerState extends State<LibraryPlayer>
     return Theme(
       data: dark
           ? ThemeData.dark(useMaterial3: true).copyWith(
+              textTheme: ThemeData.dark().textTheme.apply(
+                fontFamily: Hum.headingFont,
+              ),
               colorScheme: ColorScheme.fromSeed(
-                seedColor: base.colorScheme.primary,
+                seedColor: Hum.focus,
                 brightness: Brightness.dark,
               ),
             )
           : base,
       child: Scaffold(
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(entry.title),
-              Text(
-                _time(controller.elapsedMilliseconds),
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-            ],
+          title: Text(
+            entry.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          actions: [
-            IconButton(
-              tooltip: controller.paused ? 'Resume timer' : 'Pause timer',
-              onPressed: controller.togglePause,
-              icon: Icon(controller.paused ? Icons.play_arrow : Icons.pause),
-            ),
-            IconButton(
-              tooltip: 'Undo',
-              onPressed: controller.cursor > 0 && !controller.replaying
-                  ? controller.undo
-                  : null,
-              icon: const Icon(Icons.undo),
-            ),
-            IconButton(
-              tooltip: 'Redo',
-              onPressed:
-                  controller.cursor + 1 < controller.history.length &&
-                      !controller.replaying
-                  ? controller.redo
-                  : null,
-              icon: const Icon(Icons.redo),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Player options',
-              onSelected: _menu,
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'rules', child: Text('Rules sheet')),
-                const PopupMenuItem(value: 'help', child: Text('Input help')),
-                PopupMenuItem(
-                  value: 'counts',
-                  child: Text(
-                    _showCounts ? 'Hide keypad counts' : 'Show keypad counts',
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'replay',
-                  child: Text('Replay solve'),
-                ),
-                const PopupMenuItem(
-                  value: 'calculator',
-                  child: Text('Cage calculator'),
-                ),
-                const PopupMenuItem(
-                  value: 'restart',
-                  child: Text('Restart attempt'),
-                ),
-              ],
-            ),
-          ],
         ),
         body: SafeArea(
           child: Focus(
@@ -244,32 +202,32 @@ class _LibraryPlayerState extends State<LibraryPlayer>
             onKeyEvent: _key,
             child: LayoutBuilder(
               builder: (context, bounds) {
-                final boardExtent = math.min(
-                  bounds.maxWidth - 16,
-                  math.min(620.0, bounds.maxHeight * .60),
-                );
                 final definition = controller.definition;
                 final artworkMargin = libraryArtworkMargin(
                   widget.puzzle,
                   definition,
                 );
+                final ratio =
+                    (definition.height + artworkMargin * 2) /
+                    (definition.width + artworkMargin * 2);
+                final boardExtent = math
+                    .min(
+                      bounds.maxWidth - 16,
+                      math.min(620.0, bounds.maxHeight * .60 / ratio),
+                    )
+                    .clamp(1.0, 620.0);
+                final deckExtent = math.min(
+                  bounds.maxWidth - 16,
+                  math.max(360.0, boardExtent),
+                );
                 return ListView(
                   padding: const EdgeInsets.all(8),
                   children: [
-                    if (controller.paused && !controller.replaying)
-                      const Card(
-                        child: Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(child: Text('Attempt paused')),
-                        ),
-                      ),
                     Center(
                       child: SizedBox(
+                        key: const ValueKey('library-board-surface'),
                         width: boardExtent,
-                        height:
-                            boardExtent *
-                            (definition.height + artworkMargin * 2) /
-                            (definition.width + artworkMargin * 2),
+                        height: boardExtent * ratio,
                         child: InteractiveViewer(
                           transformationController: _boardTransform,
                           minScale: .65,
@@ -284,107 +242,12 @@ class _LibraryPlayerState extends State<LibraryPlayer>
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    _Keypad(controller: controller, showCounts: _showCounts),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        IconButton(
-                          tooltip: 'Zoom out',
-                          onPressed: () => _zoomBoard(.8),
-                          icon: const Icon(Icons.zoom_out),
-                        ),
-                        TextButton.icon(
-                          onPressed: _fitBoard,
-                          icon: const Icon(Icons.fit_screen),
-                          label: const Text('Fit board'),
-                        ),
-                        IconButton(
-                          tooltip: 'Zoom in',
-                          onPressed: () => _zoomBoard(1.25),
-                          icon: const Icon(Icons.zoom_in),
-                        ),
-                      ],
-                    ),
-                    _ToolBar(controller: controller),
-                    if (_selectedSum(controller) case final sum?)
-                      Text(
-                        'Selected-cell sum: $sum',
-                        semanticsLabel: 'Selected cell sum $sum',
+                    const SizedBox(height: 10),
+                    Center(
+                      child: SizedBox(
+                        width: deckExtent,
+                        child: _playDeck(context),
                       ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        FilterChip(
-                          label: const Text('Add selection'),
-                          selected: controller.addSelection,
-                          onSelected: controller.setAddSelection,
-                        ),
-                        ActionChip(
-                          label: const Text('Select all'),
-                          onPressed: controller.selectAll,
-                        ),
-                        ActionChip(
-                          label: const Text('Invert'),
-                          onPressed: controller.invertSelection,
-                        ),
-                        ActionChip(
-                          label: const Text('Deselect'),
-                          onPressed: controller.deselect,
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.backspace_outlined),
-                          label: const Text('Erase layer'),
-                          onPressed: controller.erase,
-                        ),
-                        ActionChip(
-                          label: const Text('Choose cell'),
-                          onPressed: _chooseCell,
-                        ),
-                        ActionChip(
-                          label: const Text('Clue inspector'),
-                          onPressed: _inspectClues,
-                        ),
-                        if (controller.mode == LibraryInputMode.pen)
-                          ActionChip(
-                            label: const Text(
-                              'Pen segment between selected cells',
-                            ),
-                            onPressed: controller.selection.length >= 2
-                                ? () => _accessiblePen(false)
-                                : null,
-                          ),
-                        if (controller.mode == LibraryInputMode.pen)
-                          ActionChip(
-                            label: const Text('Edge mark beside selected cell'),
-                            onPressed: controller.selection.isNotEmpty
-                                ? () => _accessiblePen(true)
-                                : null,
-                          ),
-                        FilledButton.tonal(
-                          onPressed: _check,
-                          child: const Text('Check board'),
-                        ),
-                      ],
-                    ),
-                    if (controller.checkMessage != null)
-                      Semantics(
-                        liveRegion: true,
-                        child: Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Text(
-                            'Last check: ${controller.checkMessage!}',
-                          ),
-                        ),
-                      ),
-                    Text(
-                      widget.puzzle.finalCheck
-                          ? 'Check scope: implemented constraints and authorized final grid.'
-                          : widget.puzzle.manual
-                          ? 'Check scope: implemented constraints; finish is manual.'
-                          : 'Check scope: implemented local constraints.',
                     ),
                   ],
                 );
@@ -395,6 +258,220 @@ class _LibraryPlayerState extends State<LibraryPlayer>
       ),
     );
   }
+
+  Widget _playDeck(BuildContext context) {
+    final keys = _Keypad(controller: controller, showCounts: _showCounts);
+    final history = [
+      IconButton.outlined(
+        tooltip: 'Undo',
+        onPressed: controller.cursor > 0 && !controller.replaying
+            ? controller.undo
+            : null,
+        icon: const Icon(Icons.undo),
+      ),
+      IconButton.outlined(
+        tooltip: 'Redo',
+        onPressed:
+            controller.cursor + 1 < controller.history.length &&
+                !controller.replaying
+            ? controller.redo
+            : null,
+        icon: const Icon(Icons.redo),
+      ),
+      IconButton.outlined(
+        tooltip: 'Erase layer',
+        onPressed: controller.erase,
+        icon: const Icon(Icons.backspace_outlined),
+      ),
+      FilledButton.tonal(onPressed: _check, child: const Text('Check board')),
+    ];
+    return Column(
+      key: const ValueKey('library-play-deck'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final textScale = MediaQuery.textScalerOf(context).scale(14);
+            final beside =
+                !controller.alphabetic &&
+                controller.definition.symbols.length <= 9 &&
+                controller.mode != LibraryInputMode.color &&
+                constraints.maxWidth >= 336 &&
+                textScale <= 18;
+            if (!beside) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  keys,
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: history,
+                  ),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: keys),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 118,
+                  child: Wrap(spacing: 6, runSpacing: 4, children: history),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        _ToolBar(controller: controller, options: _options(context)),
+        Wrap(
+          spacing: 4,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton(
+              onPressed: () => _menu('rules'),
+              child: const Text('Rules'),
+            ),
+            TextButton(
+              onPressed: _chooseCell,
+              child: const Text('Choose cell'),
+            ),
+            TextButton(
+              onPressed: _inspectClues,
+              child: const Text('Clue inspector'),
+            ),
+            IconButton(
+              tooltip: 'Zoom out',
+              onPressed: () => _zoomBoard(.8),
+              icon: const Icon(Icons.zoom_out),
+            ),
+            TextButton.icon(
+              onPressed: _fitBoard,
+              icon: const Icon(Icons.fit_screen),
+              label: const Text('Fit board'),
+            ),
+            IconButton(
+              tooltip: 'Zoom in',
+              onPressed: () => _zoomBoard(1.25),
+              icon: const Icon(Icons.zoom_in),
+            ),
+          ],
+        ),
+        FilterChip(
+          label: const Text('Add selection'),
+          selected: controller.addSelection,
+          onSelected: controller.setAddSelection,
+        ),
+        Wrap(
+          spacing: 4,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton(
+              onPressed: controller.selectAll,
+              child: const Text('Select all'),
+            ),
+            TextButton(
+              onPressed: controller.invertSelection,
+              child: const Text('Invert'),
+            ),
+            TextButton(
+              onPressed: controller.deselect,
+              child: const Text('Deselect'),
+            ),
+            IconButton(
+              tooltip: controller.paused ? 'Resume timer' : 'Pause timer',
+              onPressed: controller.togglePause,
+              icon: Icon(controller.paused ? Icons.play_arrow : Icons.pause),
+            ),
+            Text(
+              controller.paused
+                  ? 'Paused · ${_time(controller.elapsedMilliseconds)}'
+                  : _time(controller.elapsedMilliseconds),
+              style: const TextStyle(fontFamily: Hum.digitFont),
+            ),
+          ],
+        ),
+        if (controller.mode == LibraryInputMode.pen)
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: controller.selection.length >= 2
+                    ? () => _accessiblePen(false)
+                    : null,
+                child: const Text('Pen segment between selected cells'),
+              ),
+              TextButton(
+                onPressed: controller.selection.isNotEmpty
+                    ? () => _accessiblePen(true)
+                    : null,
+                child: const Text('Edge mark beside selected cell'),
+              ),
+            ],
+          ),
+        if (_selectedSum(controller) case final sum?)
+          Text(
+            'Selected-cell sum: $sum',
+            semanticsLabel: 'Selected cell sum $sum',
+          ),
+        if (controller.checkMessage case final message?)
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text('Last check: $message'),
+            ),
+          ),
+        Text(
+          widget.puzzle.finalCheck
+              ? 'Check covers implemented constraints and the authorized final grid.'
+              : widget.puzzle.manual
+              ? 'Check covers implemented constraints. Finish is manual.'
+              : 'Check covers implemented local constraints.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+
+  Widget _options(BuildContext context) => PopupMenuButton<String>(
+    tooltip: 'Player options',
+    onSelected: _menu,
+    itemBuilder: (_) => [
+      const PopupMenuItem(value: 'help', child: Text('Input help')),
+      PopupMenuItem(
+        value: 'counts',
+        child: Text(_showCounts ? 'Hide keypad counts' : 'Show keypad counts'),
+      ),
+      const PopupMenuItem(value: 'replay', child: Text('Replay solve')),
+      const PopupMenuItem(value: 'calculator', child: Text('Cage calculator')),
+      const PopupMenuItem(value: 'restart', child: Text('Restart attempt')),
+    ],
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.more_horiz),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                'More tools',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   void _check() {
     final result = controller.check();
@@ -657,28 +734,77 @@ class _LibraryPlayerState extends State<LibraryPlayer>
 }
 
 class _ToolBar extends StatelessWidget {
-  const _ToolBar({required this.controller});
+  const _ToolBar({required this.controller, required this.options});
   final LibraryPlayerController controller;
+  final Widget options;
+
+  static const modes = {
+    LibraryInputMode.value: 'Value',
+    LibraryInputMode.corner: 'Corner',
+    LibraryInputMode.center: 'Center',
+    LibraryInputMode.letter: 'Letter',
+    LibraryInputMode.color: 'Color',
+    LibraryInputMode.pen: 'Pen',
+    LibraryInputMode.freehand: 'Freehand',
+  };
+
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: SegmentedButton<LibraryInputMode>(
-      showSelectedIcon: false,
-      segments: const [
-        ButtonSegment(value: LibraryInputMode.value, label: Text('Value')),
-        ButtonSegment(value: LibraryInputMode.corner, label: Text('Corner')),
-        ButtonSegment(value: LibraryInputMode.center, label: Text('Center')),
-        ButtonSegment(value: LibraryInputMode.letter, label: Text('Letter')),
-        ButtonSegment(value: LibraryInputMode.color, label: Text('Color')),
-        ButtonSegment(value: LibraryInputMode.pen, label: Text('Pen')),
-        ButtonSegment(
-          value: LibraryInputMode.freehand,
-          label: Text('Freehand'),
+  Widget build(BuildContext context) => Wrap(
+    spacing: 6,
+    runSpacing: 2,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      for (final item in modes.entries.take(3))
+        FilterChip(
+          label: Text(item.value),
+          selected: controller.mode == item.key,
+          showCheckmark: false,
+          onSelected: (_) => controller.setMode(item.key),
         ),
-      ],
-      selected: {controller.mode},
-      onSelectionChanged: (value) => controller.setMode(value.single),
-    ),
+      OutlinedButton(
+        onPressed: controller.toggleAlphabet,
+        child: Text(controller.alphabetic ? '123' : 'ABC'),
+      ),
+      if (controller.alphabetic)
+        IconButton(
+          tooltip: controller.upperCase
+              ? 'Use lowercase notes'
+              : 'Use uppercase notes',
+          onPressed: controller.toggleCase,
+          icon: Text(controller.upperCase ? 'A' : 'a'),
+        ),
+      PopupMenuButton<LibraryInputMode>(
+        tooltip: 'Annotation mode',
+        initialValue: controller.mode,
+        onSelected: controller.setMode,
+        itemBuilder: (_) => [
+          for (final item in modes.entries.skip(3))
+            PopupMenuItem(value: item.key, child: Text(item.value)),
+        ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.edit_outlined),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    modes.keys.take(3).contains(controller.mode)
+                        ? 'Mark up'
+                        : modes[controller.mode]!,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      options,
+    ],
   );
 }
 
@@ -695,64 +821,44 @@ class _Keypad extends StatelessWidget {
         : controller.definition.symbols;
     final numericGrid =
         !controller.alphabetic && controller.mode != LibraryInputMode.color;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            OutlinedButton(
-              onPressed: controller.toggleAlphabet,
-              child: Text(controller.alphabetic ? '123' : 'ABC'),
-            ),
-            if (controller.alphabetic)
-              IconButton(
-                tooltip: controller.upperCase
-                    ? 'Use lowercase notes'
-                    : 'Use uppercase notes',
-                onPressed: controller.toggleCase,
-                icon: Text(controller.upperCase ? 'A' : 'a'),
-              ),
-            if (showCounts && numericGrid)
-              const Padding(
-                padding: EdgeInsets.only(left: 8),
-                child: Text('Visible counts'),
-              ),
-          ],
+    if (numericGrid) {
+      return GridView.count(
+        key: const ValueKey('library-numeric-keypad'),
+        crossAxisCount: 3,
+        shrinkWrap: true,
+        primary: false,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 5,
+        crossAxisSpacing: 5,
+        mainAxisExtent: math.max(
+          48.0,
+          MediaQuery.textScalerOf(context).scale(showCounts ? 40 : 24) + 8,
         ),
-        if (numericGrid)
-          GridView.count(
-            key: const ValueKey('library-numeric-keypad'),
-            crossAxisCount: 3,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 5,
-            crossAxisSpacing: 5,
-            mainAxisExtent: math.max(
-              48.0,
-              MediaQuery.textScalerOf(context).scale(showCounts ? 40 : 24) + 8,
-            ),
-            children: [for (final symbol in symbols) _key(context, symbol)],
-          )
-        else
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final symbol in symbols)
-                SizedBox.square(dimension: 48, child: _key(context, symbol)),
-            ],
-          ),
+        children: [for (final symbol in symbols) _key(context, symbol)],
+      );
+    }
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final symbol in symbols)
+          SizedBox.square(dimension: 48, child: _key(context, symbol)),
       ],
     );
   }
 
   Widget _key(BuildContext context, String symbol) {
     final count = _visibleSymbolCount(controller, symbol);
+    final kind = num.tryParse(symbol) != null
+        ? 'Digit'
+        : symbol.runes.length == 1
+        ? 'Letter'
+        : 'Symbol';
     return Semantics(
       button: true,
       label: controller.mode == LibraryInputMode.color
           ? '$symbol color'
-          : 'Digit $symbol, $count visible; enter as ${controller.mode.name}',
+          : '$kind $symbol${showCounts && !controller.alphabetic ? ', $count visible' : ''}. Enter as ${controller.mode.name}.',
       child: Draggable<String>(
         data: symbol,
         feedback: Material(
@@ -767,6 +873,21 @@ class _Keypad extends StatelessWidget {
           style: FilledButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
             minimumSize: const Size(48, 48),
+            foregroundColor: Theme.of(context).brightness == Brightness.light
+                ? Hum.ink
+                : null,
+            backgroundColor: Theme.of(context).brightness == Brightness.light
+                ? Hum.board
+                : null,
+            side: BorderSide(color: Theme.of(context).colorScheme.outline),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            textStyle: const TextStyle(
+              fontFamily: Hum.digitFont,
+              fontWeight: FontWeight.w600,
+              fontSize: 18,
+            ),
           ),
           onPressed: () => controller.apply(symbol),
           child: controller.mode == LibraryInputMode.color
@@ -775,7 +896,10 @@ class _Keypad extends StatelessWidget {
               ? Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(symbol, textAlign: TextAlign.center),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(symbol, textAlign: TextAlign.center),
+                    ),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
@@ -786,7 +910,10 @@ class _Keypad extends StatelessWidget {
                     ),
                   ],
                 )
-              : Text(symbol, textAlign: TextAlign.center),
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(symbol, textAlign: TextAlign.center),
+                ),
         ),
       ),
     );

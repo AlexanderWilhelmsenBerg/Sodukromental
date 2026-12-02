@@ -381,15 +381,18 @@ class EcologyPath {
     required this.founder,
     required this.nicheId,
     Map<DecisionFamily, EcologyChoice> decisions = const {},
+    Map<DecisionFamily, EcologyChoice> intentions = const {},
     Iterable<String> witnessedEvents = const [],
     this.secretId,
   }) : decisions = Map.unmodifiable(decisions),
+       intentions = Map.unmodifiable(intentions),
        witnessedEvents = Set.unmodifiable(witnessedEvents);
 
   final int version;
   final CreatureFounder founder;
   final String nicheId;
   final Map<DecisionFamily, EcologyChoice> decisions;
+  final Map<DecisionFamily, EcologyChoice> intentions;
   final Set<String> witnessedEvents;
   final String? secretId;
 
@@ -402,6 +405,7 @@ class EcologyPath {
     founder: founder,
     nicheId: nicheId,
     decisions: {...decisions, choice.family: choice},
+    intentions: {...intentions}..remove(choice.family),
     witnessedEvents: witnessedEvents,
     secretId: secretId,
   );
@@ -411,6 +415,7 @@ class EcologyPath {
     founder: founder,
     nicheId: nicheId,
     decisions: decisions,
+    intentions: intentions,
     witnessedEvents: {...witnessedEvents, eventId},
     secretId: secretId,
   );
@@ -423,6 +428,7 @@ class EcologyPath {
       founder: founder,
       nicheId: nicheId,
       decisions: decisions,
+      intentions: intentions,
       witnessedEvents: witnessedEvents,
       secretId: id,
     );
@@ -502,12 +508,17 @@ class EcologyPath {
         if (decisions[family] case final EcologyChoice choice)
           family.name: choice.id,
     },
+    if (intentions.isNotEmpty)
+      'intentions': {
+        for (final entry in intentions.entries) entry.key.name: entry.value.id,
+      },
     'witnessedEvents': witnessedEvents.toList()..sort(),
     if (secretId != null) 'secret': secretId,
   };
 
   factory EcologyPath.fromJson(Map<String, dynamic> json) {
     final raw = json['decisions'] as Map? ?? const {};
+    final deferred = json['intentions'] as Map? ?? const {};
     return EcologyPath(
       version: json['version'] as int? ?? 1,
       founder: CreatureFounder.values.byName(json['founder'] as String),
@@ -517,6 +528,13 @@ class EcologyPath {
           if (raw[family.name] is String)
             if (EcologyChoice.byId(raw[family.name] as String)
                 case final EcologyChoice choice)
+              family: choice,
+      },
+      intentions: {
+        for (final family in DecisionFamily.values)
+          if (raw[family.name] == null && deferred[family.name] is String)
+            if (EcologyChoice.byId(deferred[family.name] as String)
+                case final EcologyChoice choice when choice.family == family)
               family: choice,
       },
       witnessedEvents: (json['witnessedEvents'] as List? ?? const [])
@@ -736,6 +754,27 @@ class CreatureDisposition {
   final int tidiness;
   final int patience;
   final int boldness;
+  factory CreatureDisposition.generated(int seed) {
+    int draw(int stream, int count) => _mix(seed ^ _mix(stream)) % count;
+    const centers = [
+      [12, 18, 88, 84, 12],
+      [88, 82, 12, 16, 88],
+      [18, 85, 18, 82, 14],
+      [82, 15, 82, 18, 86],
+    ];
+    final center = draw(31, 10) < 4 ? centers[draw(32, centers.length)] : null;
+    int axis(int index) => center == null
+        ? draw(11 + index, 101)
+        : (center[index] + draw(33 + index, 25) - 12).clamp(0, 100);
+    return CreatureDisposition(
+      sociability: axis(0),
+      curiosity: axis(1),
+      tidiness: axis(2),
+      patience: axis(3),
+      boldness: axis(4),
+    );
+  }
+
   factory CreatureDisposition.legacy(Personality personality) =>
       switch (personality) {
         Personality.curious => const CreatureDisposition(
@@ -784,53 +823,120 @@ class CreatureDisposition {
       );
 }
 
+enum RelationshipBand { hatred, dislike, acquaintance, friendship, close }
+
 class CreatureBond {
   CreatureBond({
     required String firstId,
     required String secondId,
     required int score,
+    int? baseAffinity,
+    int legacyOffset = 0,
+    int memory = 0,
+    RelationshipBand? band,
     this.cooperativeTrips = 0,
     this.disputes = 0,
     this.lastDisputeActiveMs,
+    this.separated = false,
   }) : firstId = firstId.compareTo(secondId) <= 0 ? firstId : secondId,
        secondId = firstId.compareTo(secondId) <= 0 ? secondId : firstId,
-       score = score.clamp(-3, 3);
+       baseAffinity = baseAffinity ?? _legacyScore(score),
+       legacyOffset = legacyOffset,
+       _memory = memory.clamp(-15, 15),
+       _band = RelationshipBand.acquaintance {
+    _band = band ?? _bandFor(affinity);
+  }
+
   final String firstId;
   final String secondId;
-  int score;
+  final int baseAffinity;
+  final int legacyOffset;
+  int _memory;
+  RelationshipBand _band;
   int cooperativeTrips;
   int disputes;
   int? lastDisputeActiveMs;
-  factory CreatureBond.initial(Creature a, Creature b) {
-    final ids = [a.id, b.id]..sort();
-    var hash = 0x811c9dc5;
-    for (final unit in '${ids[0]}\u0000${ids[1]}'.codeUnits)
-      hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
-    var score = hash % 3 - 1;
-    if (a.favorite == b.favorite) score++;
-    if ((a.disposition.tidiness - b.disposition.tidiness).abs() >= 45) score++;
-    if (a.memory.preferredTask != null &&
-        b.memory.preferredTask != null &&
-        a.memory.preferredTask != b.memory.preferredTask) {
-      score++;
-    }
-    return CreatureBond(firstId: ids[0], secondId: ids[1], score: score);
+  bool separated;
+
+  static const _thresholds = [-65, -15, 35, 65];
+  static int _legacyScore(int score) =>
+      const [-72, -34, -10, 0, 25, 44, 72][score.clamp(-3, 3) + 3];
+
+  static RelationshipBand _bandFor(int affinity) {
+    if (affinity <= _thresholds[0]) return RelationshipBand.hatred;
+    if (affinity <= _thresholds[1]) return RelationshipBand.dislike;
+    if (affinity >= _thresholds[3]) return RelationshipBand.close;
+    if (affinity >= _thresholds[2]) return RelationshipBand.friendship;
+    return RelationshipBand.acquaintance;
   }
-  bool get friends => score >= 2;
-  bool get rivals => score <= -2;
+
+  static int _similarity(Creature a, Creature b) {
+    final x = a.disposition;
+    final y = b.disposition;
+    final distance =
+        (x.sociability - y.sociability).abs() +
+        (x.curiosity - y.curiosity).abs() +
+        (x.tidiness - y.tidiness).abs() +
+        (x.patience - y.patience).abs() +
+        (x.boldness - y.boldness).abs();
+    return (100 - distance / 2).round().clamp(-100, 100);
+  }
+
+  factory CreatureBond.initial(Creature a, Creature b) => CreatureBond(
+    firstId: a.id,
+    secondId: b.id,
+    score: 0,
+    baseAffinity: _similarity(a, b),
+  );
+
+  int get affinity => (baseAffinity + legacyOffset + _memory).clamp(-100, 100);
+  RelationshipBand get band => _band;
+  int get score => switch (band) {
+    RelationshipBand.hatred => -3,
+    RelationshipBand.dislike => -2,
+    RelationshipBand.acquaintance =>
+      affinity < 0
+          ? -1
+          : affinity > 0
+          ? 1
+          : 0,
+    RelationshipBand.friendship => 2,
+    RelationshipBand.close => 3,
+  };
+  bool get friends => band.index >= RelationshipBand.friendship.index;
+  bool get rivals => band.index <= RelationshipBand.dislike.index;
   bool canDispute(int activeMs) =>
       rivals &&
+      !separated &&
       (lastDisputeActiveMs == null || activeMs - lastDisputeActiveMs! >= 60000);
+
+  void _adjustMemory(int delta) {
+    _memory = (_memory + delta).clamp(-15, 15);
+    final previous = band.index;
+    var next = _bandFor(affinity).index;
+    if (next > previous &&
+        previous < _thresholds.length &&
+        affinity < _thresholds[previous] + 5) {
+      next = previous;
+    }
+    if (next < previous &&
+        previous > 0 &&
+        affinity > _thresholds[previous - 1] - 5) {
+      next = previous;
+    }
+    _band = RelationshipBand.values[next];
+  }
+
   void recordCooperation() {
     cooperativeTrips++;
-    score = math.min(3, score + 1);
+    _adjustMemory(3);
   }
 
   bool recordDispute(int activeMs) {
     if (!canDispute(activeMs)) return false;
     lastDisputeActiveMs = activeMs;
     disputes++;
-    score = math.max(-3, score - 1);
+    _adjustMemory(-3);
     return true;
   }
 
@@ -838,16 +944,39 @@ class CreatureBond {
     'firstId': firstId,
     'secondId': secondId,
     'score': score,
+    'baseAffinity': baseAffinity,
+    'legacyOffset': legacyOffset,
+    'memory': _memory,
+    'band': band.name,
     'cooperativeTrips': cooperativeTrips,
     'disputes': disputes,
+    if (separated) 'separated': true,
     if (lastDisputeActiveMs != null) 'lastDisputeActiveMs': lastDisputeActiveMs,
   };
-  factory CreatureBond.fromJson(Map<String, dynamic> json) => CreatureBond(
-    firstId: json['firstId'] as String,
-    secondId: json['secondId'] as String,
-    score: json['score'] as int,
-    cooperativeTrips: json['cooperativeTrips'] as int? ?? 0,
-    disputes: json['disputes'] as int? ?? 0,
-    lastDisputeActiveMs: json['lastDisputeActiveMs'] as int?,
-  );
+  factory CreatureBond.fromJson(
+    Map<String, dynamic> json, {
+    Creature? first,
+    Creature? second,
+  }) {
+    final score = json['score'] as int? ?? 0;
+    final previousBase = json['baseAffinity'] as int?;
+    final base =
+        previousBase ??
+        (first != null && second != null
+            ? _similarity(first, second)
+            : _legacyScore(score));
+    return CreatureBond(
+      firstId: json['firstId'] as String,
+      secondId: json['secondId'] as String,
+      score: score,
+      baseAffinity: base,
+      legacyOffset: json['legacyOffset'] as int? ?? _legacyScore(score) - base,
+      memory: json['memory'] as int? ?? 0,
+      band: RelationshipBand.values.asNameMap()[json['band']],
+      cooperativeTrips: json['cooperativeTrips'] as int? ?? 0,
+      disputes: json['disputes'] as int? ?? 0,
+      lastDisputeActiveMs: json['lastDisputeActiveMs'] as int?,
+      separated: json['separated'] == true,
+    );
+  }
 }

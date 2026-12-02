@@ -7,7 +7,7 @@ import 'library_models.dart';
 import 'library_source.dart';
 
 class LibraryImport {
-  static const resolverVersion = 4;
+  static const resolverVersion = 5;
 
   static Future<LibraryDownload?> read(
     LibraryEntry entry,
@@ -16,6 +16,74 @@ class LibraryImport {
   }) async {
     final resolution = await resolve(entry, fetch, trace: trace);
     if (resolution == null) return null;
+    return _readResolution(entry, resolution, fetch, trace: trace);
+  }
+
+  /// Equal-evidence author links are considered together. A failing link does
+  /// not discard an already verified, offline-ready edition.
+  static Future<List<LibraryDownload>> readEditionChoices(
+    LibraryEntry entry,
+    LibraryFetch fetch, {
+    LibraryTrace? trace,
+  }) async {
+    if (entry.editionLabels.length < 2) return [];
+    final editions = <String, LibraryDownload>{};
+    for (final option in entry.editionLabels.entries) {
+      final url = Uri.tryParse(option.key);
+      if (url == null || !isLibraryPayloadLink(url)) continue;
+      try {
+        final verified = await _resolveLink(entry, fetch, url, 5, trace);
+        if (verified == null) continue;
+        final candidate = await _readResolution(
+          entry,
+          verified,
+          fetch,
+          trace: trace,
+        );
+        if (candidate.availability != LibraryAvailability.play) continue;
+        final identity = librarySha256(
+          jsonEncode({
+            'definition': candidate.nativeDefinition!.toJson(),
+            'rules': candidate.entry.rules,
+          }),
+        );
+        editions.putIfAbsent(
+          identity,
+          () => LibraryDownload(
+            candidate.entry,
+            board: candidate.board,
+            refs: candidate.refs,
+            diagram: candidate.diagram,
+            manual: candidate.manual,
+            finalCheck: candidate.finalCheck,
+            definition: candidate.definition,
+            supportReasons: candidate.supportReasons,
+            assetManifest: candidate.assetManifest,
+            provenance: {
+              ...candidate.provenance,
+              'sourceEditionLabel': option.value,
+            },
+          ),
+        );
+      } on LibraryRequestFailure catch (error) {
+        trace?.call('Resolve', error.message, url);
+        if (error.status == 429 || (error.retry && error.seconds > 0)) {
+          if (editions.isEmpty) rethrow;
+          break;
+        }
+      } on FormatException {
+        trace?.call('Resolve', 'Unable to open this authored edition.', url);
+      }
+    }
+    return editions.values.toList(growable: false);
+  }
+
+  static Future<LibraryDownload> _readResolution(
+    LibraryEntry entry,
+    LibraryResolution resolution,
+    LibraryFetch fetch, {
+    LibraryTrace? trace,
+  }) async {
     final decoded = decode(entry, resolution.payload);
     if (decoded == null) {
       trace?.call(
@@ -39,7 +107,24 @@ class LibraryImport {
           : decoded.supportReasons.join(' '),
       resolution.resolved,
     );
-    final cached = await _cacheAssets(decoded.refs, fetch);
+    final (List<Map<String, dynamic>>, List<Map<String, dynamic>>) cached;
+    try {
+      cached = await _cacheAssets(decoded.refs, fetch);
+    } on LibraryRequestFailure {
+      trace?.call(
+        'Artwork',
+        'Required puzzle artwork could not be downloaded.',
+        null,
+      );
+      rethrow;
+    } on FormatException {
+      trace?.call(
+        'Artwork',
+        'Required puzzle artwork could not be verified.',
+        null,
+      );
+      rethrow;
+    }
     final definition = decoded.definition == null
         ? null
         : _definitionWithAssets(decoded.definition!, cached.$1, cached.$2);
@@ -291,13 +376,17 @@ class LibraryImport {
     if (json.keys.any((key) => !supported.contains(key) && _hasData(json[key])))
       return null;
     final raw = json['cells'] as List;
-    final size = raw.length;
-    if (size < 1 ||
-        size > 25 ||
-        raw.any((row) => row is! List || row.length != size))
+    final height = raw.length;
+    if (height < 1 || height > 25 || raw.first is! List) return null;
+    final width = (raw.first as List).length;
+    if (width < 1 ||
+        width > 25 ||
+        raw.any((row) => row is! List || row.length != width))
       return null;
+    final rectangular = width != height;
     final metadata = (json['metadata'] as Map? ?? {}).cast<String, dynamic>();
-    final rules = metadata['rules']?.toString() ?? entry.rules;
+    final compactRules = _compactMetadataField(json['cages'], 'rules');
+    final rules = metadata['rules']?.toString() ?? compactRules ?? entry.rules;
     final declaredStandard = RegExp(
       r'normal sudoku|standard sudoku|sudoku rules apply|sudoku-regeln|classic sudoku',
       caseSensitive: false,
@@ -323,17 +412,27 @@ class LibraryImport {
       }
     }
     final rawRegions = json['regions'] as List? ?? [];
-    final symbolicRegions = List<int?>.filled(size * size, null);
-    final regions = List<int>.filled(size * size, -1);
+    final regionLengths = <int>{};
+    final symbolicRegions = List<int?>.filled(width * height, null);
+    final regions = List<int>.filled(width * height, -1);
     for (final (region, members) in rawRegions.indexed) {
-      if (members is! List) return null;
+      if (members is! List || members.isEmpty) return null;
+      regionLengths.add(members.length);
       for (final position in members) {
-        final cell = _sclCell(position, size);
+        final cell = _sclCell(position, width, height);
         if (regions[cell] != -1) return null;
         regions[cell] = region;
         symbolicRegions[cell] = region;
       }
     }
+    // A rectangular canvas only establishes the artwork bounds. Derive the
+    // legal value alphabet from an explicitly subdivided Sudoku grid.
+    if (rectangular &&
+        (regionLengths.length != 1 ||
+            rawRegions.length != regionLengths.single)) {
+      return null;
+    }
+    final digitCount = rectangular ? regionLengths.single : width;
     final refs = <Map<String, dynamic>>[];
     final constraints = <VariantRule>[];
     final legacyFogMetadata = <Map<String, dynamic>>[];
@@ -353,7 +452,7 @@ class LibraryImport {
         if (layer == 'cages' &&
             (!item.containsKey('cells') || (item['cells'] as List).isEmpty)) {
           if (RegExp(
-            r'fog|trigger|foglight',
+            r'^(?:fog|trigger|foglight)(?:\s*:|$)',
             caseSensitive: false,
           ).hasMatch('${item['value'] ?? item['text'] ?? ''}')) {
             legacyFogMetadata.add(item);
@@ -364,7 +463,7 @@ class LibraryImport {
         refs.add({...ref, 'order': refs.length});
         if (layer == 'cages' && item['unique'] == true) {
           final cells = (item['cells'] as List)
-              .map((cell) => _sclCell(cell, size))
+              .map((cell) => _sclCell(cell, width, height))
               .toList();
           final target = int.tryParse('${item['value'] ?? ''}');
           if (target != null)
@@ -372,15 +471,54 @@ class LibraryImport {
               VariantRule(RuleKind.killer, cells, target: target),
             );
           if (item['hidden'] == true &&
-              cells.length == size &&
-              cells.every((i) => i ~/ size == i % size)) {
+              cells.length == digitCount &&
+              cells.every((i) => i ~/ width == i % width)) {
             constraints.add(VariantRule(RuleKind.diagonal, cells));
           }
         }
       }
     }
-    final symbols = _sclSymbols(json, metadata, rules, size);
-    var symbolicSolution = _symbolSolution(metadata['solution'], symbols, size);
+    final wordSearch =
+        RegExp(r'\bletter sudoku\b', caseSensitive: false).hasMatch(rules) &&
+        RegExp(r'\blisted words\b', caseSensitive: false).hasMatch(rules);
+    final words = wordSearch
+        ? _wordList(refs, width, height, symbolicRegions)
+        : const <String>[];
+    final letters = {for (final word in words) ...word.split('')}.toList()
+      ..sort();
+    final authoredSymbols =
+        json['symbols'] ?? metadata['symbols'] ?? metadata['digits'];
+    if (wordSearch && authoredSymbols == null && letters.length != digitCount) {
+      // The numerical answer is a private encoding, not the letter alphabet.
+      return null;
+    }
+    final symbols = wordSearch && authoredSymbols == null
+        ? letters
+        : _sclSymbols(json, metadata, rules, digitCount);
+    if (wordSearch) {
+      refs.removeWhere((ref) {
+        final text = ref['text'];
+        if (ref['layer'] != 'overlays' || !symbols.contains(text)) return false;
+        final cell = _centeredCell(ref['center'], width, height);
+        if (cell == null || symbolicRegions[cell] == null) return false;
+        final existing = symbolicGivens[cell];
+        if (existing != null && existing != text) {
+          throw const FormatException(
+            'Authored letter conflicts with a cell clue.',
+          );
+        }
+        symbolicGivens[cell] = text as String;
+        return true;
+      });
+    }
+    var symbolicSolution = wordSearch
+        ? const <String?>[]
+        : _symbolSolution(
+            metadata['solution'] ??
+                _compactMetadataField(json['cages'], 'solution'),
+            symbols,
+            width * height,
+          );
     final fogData =
         json['foglight'] ??
         json['fogLights'] ??
@@ -395,7 +533,7 @@ class LibraryImport {
             ? const <dynamic>[]
             : null);
     final playable = rawRegions.isEmpty
-        ? {for (var i = 0; i < size * size; i++) i}
+        ? {for (var i = 0; i < width * height; i++) i}
         : {
             for (final (index, region) in symbolicRegions.indexed)
               if (region != null) index,
@@ -404,7 +542,8 @@ class LibraryImport {
       symbolicSolution,
       playable,
       symbolicRegions,
-      size,
+      width,
+      height,
       allowRowRepeats: allowsRowRepeats,
       allowColumnRepeats: allowsColumnRepeats,
       allowRegionRepeats: allowsRowRepeats || allowsColumnRepeats,
@@ -413,7 +552,8 @@ class LibraryImport {
     }
     final fog = _readFog(
       fogData,
-      size,
+      width,
+      height,
       symbolicSolution,
       playable,
       givens: symbolicGivens,
@@ -423,7 +563,7 @@ class LibraryImport {
     final supportReasons = <String>[
       if (fogData != null && fog == null)
         'This edition uses fog reveal rules that are not yet reproducible.',
-      if (refs.any((ref) => !_supportedRef(ref, size)))
+      if (refs.any((ref) => !_supportedRef(ref, width, height)))
         'This edition contains clue geometry that cannot be rendered safely.',
     ];
     final deliberateBlanks = <int>{
@@ -435,8 +575,8 @@ class LibraryImport {
           if (value == null) index,
     };
     final definition = LibraryPuzzleDefinition(
-      width: size,
-      height: size,
+      width: width,
+      height: height,
       symbols: symbols,
       playable: playable,
       givens: symbolicGivens,
@@ -456,17 +596,23 @@ class LibraryImport {
       allowRegionRepeats: allowsRowRepeats || allowsColumnRepeats,
     );
     final legacyCompatible =
+        !rectangular &&
+        !wordSearch &&
         symbols.indexed.every((pair) => pair.$2 == '${pair.$1 + 1}') &&
-        rawRegions.length == size &&
+        rawRegions.length == digitCount &&
         regions.every((region) => region >= 0) &&
         !allowsRowRepeats &&
         !allowsColumnRepeats &&
-        size <= 9 &&
+        digitCount <= 9 &&
         fogData == null;
     if (!legacyCompatible) {
       final record = entry.withData({
-        'size': size,
-        'rules': entry.rules.isEmpty ? rules : entry.rules,
+        'size': digitCount,
+        'rules': words.isNotEmpty
+            ? '$rules\n\nFind ${words.join(', ')} in the grid.'
+            : entry.rules.isEmpty
+            ? rules
+            : entry.rules,
         'ruleIds': {
           ...entry.ruleIds,
           ...matchLibraryRules(rules, entry.tags),
@@ -477,15 +623,18 @@ class LibraryImport {
         record,
         definition: definition,
         refs: refs,
-        manual: !declaredStandard,
-        finalCheck: symbolicSolution.length == size * size,
+        manual: rectangular || wordSearch || !declaredStandard,
+        finalCheck:
+            !rectangular &&
+            !wordSearch &&
+            symbolicSolution.length == width * height,
         supportReasons: supportReasons,
       );
     }
     final knownRules = refs.isEmpty && _classicRules(rules, entry);
     return _build(
       entry,
-      size,
+      digitCount,
       givens,
       regions,
       constraints,
@@ -1046,11 +1195,14 @@ bool _matchesEmbeddedTitle(LibraryEntry entry, Map<String, dynamic> object) {
     }
     String normalize(String value) => value
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     final expected = normalize(entry.title);
     final actual = normalize(title);
+    if (expected.isEmpty || actual.isEmpty) {
+      return entry.title.trim() == title.trim();
+    }
     return expected == actual ||
         (expected.length >= 8 &&
             actual.length >= 4 &&
@@ -1086,6 +1238,86 @@ List<String>? _lookupKey(Uri uri) {
 
 bool _sameList(List<int> a, List<int> b) =>
     a.length == b.length && a.indexed.every((pair) => b[pair.$1] == pair.$2);
+
+String? _compactMetadataField(Object? rawCages, String field) {
+  if (rawCages is! List) return null;
+  for (final cage in rawCages.whereType<Map>()) {
+    if (cage['cells'] case final List cells when cells.isNotEmpty) continue;
+    if (cage['value'] case final String value) {
+      final prefix = '$field:';
+      if (value.toLowerCase().startsWith(prefix)) {
+        return value.substring(prefix.length).trim();
+      }
+    }
+  }
+  return null;
+}
+
+int? _centeredCell(Object? position, int width, int height) {
+  if (position is! List || position.length != 2) return null;
+  final row = position[0];
+  final col = position[1];
+  if (row is! num ||
+      col is! num ||
+      !row.isFinite ||
+      !col.isFinite ||
+      row < 0 ||
+      row >= height ||
+      col < 0 ||
+      col >= width ||
+      row % 1 != .5 ||
+      col % 1 != .5)
+    return null;
+  return row.floor() * width + col.floor();
+}
+
+List<String> _wordList(
+  List<Map<String, dynamic>> refs,
+  int width,
+  int height,
+  List<int?> regions,
+) {
+  final headings = refs.where(
+    (ref) =>
+        ref['layer'] == 'overlays' &&
+        ref['text'] is String &&
+        RegExp(
+          r'^find (?:these|the) words\b',
+          caseSensitive: false,
+        ).hasMatch(ref['text'] as String),
+  );
+  if (headings.isEmpty) return const [];
+  final words = <String>{};
+  for (final ref in refs) {
+    if (ref['layer'] != 'overlays') continue;
+    final center = ref['center'];
+    final text = ref['text'];
+    if (center is! List ||
+        center.length != 2 ||
+        center[0] is! num ||
+        center[1] is! num ||
+        text is! String ||
+        !RegExp(r'^[A-Z]{2,40}$').hasMatch(text))
+      continue;
+    final row = (center[0] as num).toDouble();
+    final col = (center[1] as num).toDouble();
+    if (!row.isFinite ||
+        !col.isFinite ||
+        row < -2 ||
+        col < -2 ||
+        row >= height + 2 ||
+        col >= width + 2)
+      continue;
+    if (row >= 0 &&
+        row < height &&
+        col >= 0 &&
+        col < width &&
+        regions[row.floor() * width + col.floor()] != null)
+      continue;
+    words.add(text);
+  }
+  return words.toList();
+}
 
 List<String> _sclSymbols(
   Map<String, dynamic> json,
@@ -1143,8 +1375,7 @@ List<String> _sclSymbols(
   return [for (var value = 1; value <= size; value++) '$value'];
 }
 
-List<String?> _symbolSolution(Object? raw, List<String> symbols, int size) {
-  final count = size * size;
+List<String?> _symbolSolution(Object? raw, List<String> symbols, int count) {
   List<Object?> values;
   if (raw is List) {
     values = raw
@@ -1179,12 +1410,13 @@ bool _validSymbolSolution(
   List<String?> solution,
   Set<int> playable,
   List<int?> regions,
-  int size, {
+  int width,
+  int height, {
   required bool allowRowRepeats,
   required bool allowColumnRepeats,
   required bool allowRegionRepeats,
 }) {
-  if (solution.length != size * size) return solution.isEmpty;
+  if (solution.length != width * height) return solution.isEmpty;
   bool unique(Iterable<int> cells, bool repeats) {
     if (repeats) return true;
     final values = [
@@ -1194,16 +1426,16 @@ bool _validSymbolSolution(
     return values.toSet().length == values.length;
   }
 
-  for (var row = 0; row < size; row++) {
+  for (var row = 0; row < height; row++) {
     if (!unique([
-      for (var col = 0; col < size; col++) row * size + col,
+      for (var col = 0; col < width; col++) row * width + col,
     ], allowRowRepeats)) {
       return false;
     }
   }
-  for (var col = 0; col < size; col++) {
+  for (var col = 0; col < width; col++) {
     if (!unique([
-      for (var row = 0; row < size; row++) row * size + col,
+      for (var row = 0; row < height; row++) row * width + col,
     ], allowColumnRepeats)) {
       return false;
     }
@@ -1221,7 +1453,8 @@ bool _validSymbolSolution(
 
 (Set<int>, List<LibraryFogTrigger>)? _readFog(
   Object? raw,
-  int size,
+  int width,
+  int height,
   List<String?> solution,
   Set<int> playable, {
   required List<String?> givens,
@@ -1230,10 +1463,10 @@ bool _validSymbolSolution(
 }) {
   if (raw == null) return null;
   int? cell(Object? value) {
-    if (value is int && value >= 0 && value < size * size) return value;
+    if (value is int && value >= 0 && value < width * height) return value;
     if (value is List && value.length == 2) {
       try {
-        return _sclCell(value, size);
+        return _sclCell(value, width, height);
       } on FormatException {
         return null;
       }
@@ -1269,10 +1502,12 @@ bool _validSymbolSolution(
         final r1 = index(1), c1 = index(2);
         final r2 = match.group(3) == null ? r1 : index(3);
         final c2 = match.group(4) == null ? c1 : index(4);
-        if ([r1, c1, r2, c2].any((i) => i < 0 || i >= size)) return null;
+        if ([r1, r2].any((i) => i < 0 || i >= height) ||
+            [c1, c2].any((i) => i < 0 || i >= width))
+          return null;
         for (var row = math.min(r1, r2); row <= math.max(r1, r2); row++) {
           for (var col = math.min(c1, c2); col <= math.max(c1, c2); col++) {
-            result.add(row * size + col);
+            result.add(row * width + col);
           }
         }
         offset = match.end;
@@ -1302,7 +1537,8 @@ bool _validSymbolSolution(
       if (condition is Map) {
         for (final entry in condition.entries) {
           final index = int.tryParse('${entry.key}');
-          if (index == null || index < 0 || index >= size * size) return null;
+          if (index == null || index < 0 || index >= width * height)
+            return null;
           requires[index] = '${entry.value}';
         }
       } else {
@@ -1394,27 +1630,27 @@ bool _validSymbolSolution(
       for (final (index, given) in givens.indexed)
         if (given != null && playable.contains(index)) index,
     ]);
-    if (solution.length != size * size) return null;
+    if (solution.length != width * height) return null;
     for (final index in playable) {
       final answer = solution[index];
       if (answer == null) continue;
-      final row = index ~/ size;
-      final col = index % size;
+      final row = index ~/ width;
+      final col = index % width;
       triggers.add(
         LibraryFogTrigger(
           requires: {index: answer},
           reveals: {
             for (
               var r = math.max(0, row - 1);
-              r <= math.min(size - 1, row + 1);
+              r <= math.min(height - 1, row + 1);
               r++
             )
               for (
                 var c = math.max(0, col - 1);
-                c <= math.min(size - 1, col + 1);
+                c <= math.min(width - 1, col + 1);
                 c++
               )
-                if (playable.contains(r * size + c)) r * size + c,
+                if (playable.contains(r * width + c)) r * width + c,
           },
         ),
       );
@@ -1441,12 +1677,16 @@ bool _hasData(dynamic value) =>
     (value is! List || value.isNotEmpty) &&
     (value is! Map || value.isNotEmpty);
 
-int _sclCell(dynamic position, int size) {
+int _sclCell(dynamic position, int width, [int? height]) {
+  if (position is! List || position.length != 2) {
+    throw const FormatException('Invalid cell coordinates.');
+  }
   final row = position[0] as int;
   final col = position[1] as int;
-  if (row < 0 || row >= size || col < 0 || col >= size)
+  if (row < 0 || row >= (height ?? width) || col < 0 || col >= width) {
     throw const FormatException('Invalid cell coordinates.');
-  return row * size + col;
+  }
+  return row * width + col;
 }
 
 int _fpuzCell(dynamic coordinate, int size) {
@@ -1475,17 +1715,20 @@ List<int> _boxRegions(int size) {
   );
 }
 
-bool _supportedRef(Map<String, dynamic> item, int size) {
-  bool point(dynamic p, {bool exterior = false}) =>
-      p is List &&
-      p.length == 2 &&
-      p.every(
-        (v) =>
-            v is num &&
-            v.isFinite &&
-            v >= (exterior ? -2 : 0) &&
-            v <= size + (exterior ? 2 : 0),
-      );
+bool _supportedRef(Map<String, dynamic> item, int width, int height) {
+  bool point(dynamic p, {bool exterior = false}) {
+    final margin = exterior ? 2 : 0;
+    bool within(Object? value, int bound) =>
+        value is num &&
+        value.isFinite &&
+        value >= -margin &&
+        value <= bound + margin;
+    return p is List &&
+        p.length == 2 &&
+        within(p[0], height) &&
+        within(p[1], width);
+  }
+
   bool finite(String key) =>
       item[key] == null || (item[key] is num && (item[key] as num).isFinite);
   switch (item['layer']) {

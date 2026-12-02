@@ -13,6 +13,7 @@ import 'brand.dart';
 import 'campaign.dart';
 import 'colony_screen.dart';
 import 'colony_archive.dart';
+import 'creature_design.dart';
 import 'creatures.dart';
 import 'creature_view.dart';
 import 'hum.dart';
@@ -222,7 +223,14 @@ class _GameHomeState extends State<GameHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _autoUpdate();
-        if (player.settings['creatorOpen'] == true &&
+        final reveal = player.settings['creatorRun'] == run.runId
+            ? run.creatures
+                  .where((c) => c.id == player.settings['creatorReveal'])
+                  .firstOrNull
+            : null;
+        if (reveal != null) {
+          unawaited(_revealDesign(reveal));
+        } else if (player.settings['creatorOpen'] == true &&
             player.settings['creatorRun'] == run.runId &&
             run.growthMilestone != GrowthMilestone.opening) {
           _creator();
@@ -337,29 +345,36 @@ class _GameHomeState extends State<GameHome> with WidgetsBindingObserver {
   void _creator([CreatureRecipe? initial]) async {
     final prefs = player.settings;
     final saved = prefs['creatorDraft'];
+    final id = 'hatch-${run.runId}-${DateTime.now().microsecondsSinceEpoch}';
     final draft =
         initial == null && prefs['creatorRun'] == run.runId && saved is Map
-        ? CreatureDraft.fromJson(Map<String, dynamic>.from(saved))
-        : null;
-    prefs['creatorOpen'] = true;
+        ? CreatureDesignDraft.fromJson(Map<String, dynamic>.from(saved))
+        : initial == null
+        ? CreatureDesignDraft(commandId: id)
+        : CreatureDesignDraft.fromRecipe(id, initial);
+    prefs
+      ..['creatorOpen'] = true
+      ..['creatorRun'] = run.runId
+      ..['creatorDraft'] = draft.toJson();
     unawaited(_preferences());
     final helper = await Navigator.of(context).push<Creature>(
       MaterialPageRoute(
-        builder: (_) => EcologyCreatureCreatorScreen(
+        builder: (_) => CreatureDesignScreen(
+          initial: draft,
           milestone: run.growthMilestone,
-          quote: run.hatchPrice,
-          onHatch: (id, recipe, price) => run.hatch(id, recipe, quote: price),
-          dna: run.dna,
-          rna: run.rna,
-          occupied: run.personalBedOccupancy,
-          housing: run.housing,
-          oneHelper: run.charter == Charter.oneHelper,
-          reducedMotion: motion,
-          initialRecipe: initial,
-          initialDraft: draft,
+          quote: (count) => run.hatchPrice(count),
+          balance: () => '${run.dna} DNA · ${run.rna} RNA',
+          onHatch: _commitDesign,
+          wallet: (price) => [
+            if (run.charter == Charter.oneHelper)
+              'One Helper closes the hatchery.',
+            if (run.personalBedOccupancy >= run.housing)
+              'Build a shelter to make room.',
+            if (run.dna < price.dna || run.rna < price.rna)
+              'More DNA or RNA is needed.',
+          ],
           onDraftChanged: (draft) {
-            prefs['creatorRun'] = run.runId;
-            prefs['creatorDraft'] = draft?.toJson();
+            prefs['creatorDraft'] = draft.toJson();
             unawaited(_preferences());
           },
         ),
@@ -367,11 +382,60 @@ class _GameHomeState extends State<GameHome> with WidgetsBindingObserver {
     );
     prefs['creatorOpen'] = false;
     unawaited(_preferences());
-    if (helper != null && mounted) _profile(helper);
+    if (helper != null && mounted) await _revealDesign(helper);
   }
 
-  void _profile(Creature helper) {
-    Navigator.of(context).push(
+  Future<Creature?> _commitDesign(
+    String commandId,
+    CreatureRecipe recipe,
+    HatchPrice price,
+  ) async {
+    if (_archiving) return null;
+    _archiving = true;
+    try {
+      await _writer?.future;
+      final next = Campaign.fromJson(run.toJson());
+      final creature = next.hatch(commandId, recipe, quote: price);
+      if (creature == null) return null;
+      final prefs = {
+        ...player.settings,
+        'creatorOpen': false,
+        'creatorDraft': null,
+        'creatorReveal': creature.id,
+      };
+      await widget.db.transaction(() async {
+        await widget.db.put('campaign', next.toJson());
+        await widget.db.put('settings', prefs);
+      });
+      run.onChanged = null;
+      player.run = next;
+      next.onChanged = _changed;
+      player.settings
+        ..['creatorOpen'] = false
+        ..['creatorDraft'] = null
+        ..['creatorReveal'] = creature.id;
+      dirty = saveFailed = false;
+      _updateVisitor();
+      if (mounted) setState(() {});
+      return creature;
+    } catch (_) {
+      if (mounted) setState(() => saveFailed = true);
+      return null;
+    } finally {
+      _archiving = false;
+    }
+  }
+
+  Future<void> _revealDesign(Creature helper) async {
+    await _profile(helper);
+    if (player.settings['creatorReveal'] == helper.id) {
+      player.settings.remove('creatorReveal');
+      await _preferences();
+    }
+  }
+
+  Future<void> _profile(Creature helper) {
+    return Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CreatureProfileScreen(
           creature: helper,

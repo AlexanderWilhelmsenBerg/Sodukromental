@@ -14,6 +14,7 @@ import 'boards.dart';
 import 'library_events.dart';
 import 'library_import.dart';
 import 'library_models.dart';
+import 'library_scrape_results.dart';
 import 'library_source.dart';
 
 class _LibraryDatabase extends GeneratedDatabase {
@@ -23,7 +24,7 @@ class _LibraryDatabase extends GeneratedDatabase {
   Iterable<TableInfo<Table, Object?>> get allTables => const [];
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   Future<void> createEventLog() => customStatement(
     'CREATE TABLE library_events (sequence INTEGER PRIMARY KEY, time TEXT NOT NULL, '
@@ -36,6 +37,7 @@ class _LibraryDatabase extends GeneratedDatabase {
     'progress',
     'jobs',
     'preferences',
+    'scrape_results',
   ];
 
   @override
@@ -50,6 +52,11 @@ class _LibraryDatabase extends GeneratedDatabase {
     },
     onUpgrade: (_, from, to) async {
       if (from < 2) await createEventLog();
+      if (from < 3) {
+        await customStatement(
+          'CREATE TABLE scrape_results (id TEXT PRIMARY KEY, body TEXT NOT NULL)',
+        );
+      }
     },
   );
 
@@ -107,6 +114,13 @@ class LibraryStore extends ChangeNotifier {
   final _dismissed = <String>{};
   final _inFlightDetails = <String, Future<LibraryEntry>>{};
   final _blockedDetails = <String>{};
+  final _scrapeResults = <String, LibraryScrapeResult>{};
+  final _detailGenerations = <String, int>{};
+  final _downloadAttempts = <String, _ScrapeAttempt>{};
+  final _manualScrapeChecks = <String, Future<void>>{};
+  final _enqueueing = <String>{};
+  final _explicitRetries = <String>{};
+  int _scrapeSequence = 0;
   final _settled = <String, String>{};
   final _prefs = <String, dynamic>{};
   Timer? _syncRetry;
@@ -216,6 +230,11 @@ class LibraryStore extends ChangeNotifier {
       _jobs[entry.key] = job;
     }
     _prefs.addAll(results[4]['source'] ?? {});
+    for (final item in results[5].entries) {
+      final result = LibraryScrapeResult.fromJson(item.value);
+      _scrapeResults[item.key] = result;
+      if (result.attempt > _scrapeSequence) _scrapeSequence = result.attempt;
+    }
     for (final row in results[4].entries.where(
       (row) => row.key.startsWith('diagram-sheet:'),
     )) {
@@ -268,6 +287,7 @@ class LibraryStore extends ChangeNotifier {
         );
       }
     }
+    await _restoreScrapeEvidence();
     await _reEvaluateRetainedPackages();
   }
 
@@ -311,8 +331,24 @@ class LibraryStore extends ChangeNotifier {
           'reEvaluatedOffline': true,
         },
       );
-      await _db.write('downloads', item.key, refreshed.toJson());
+      final previousCheck = scrapeResult(item.key, LibraryScrapeStage.download);
+      final attempt = _ScrapeAttempt(
+        ++_scrapeSequence,
+        refreshed.entry,
+        LibraryScrapeStage.download,
+      )..route = Uri.tryParse(provenance['resolvedUrl'] as String? ?? '');
+      final recovery = _makeScrapeResult(
+        attempt,
+        LibraryScrapeReason.recovered,
+        checkedAt: previousCheck?.checkedAt,
+        recoveredAt: _now().toUtc(),
+      );
+      await _db.transaction(() async {
+        await _db.write('downloads', item.key, refreshed.toJson());
+        await _writeScrape(item.key, recovery);
+      });
       _downloads[item.key] = refreshed;
+      _rememberScrape(item.key, recovery);
       _record(
         old.entry.id,
         'Saved',
@@ -350,6 +386,243 @@ class LibraryStore extends ChangeNotifier {
       // A catalog snapshot can be shipped without a feature index.
     }
     return index.values.toList();
+  }
+
+  DateTime? get catalogCheckedAt => DateTime.tryParse(
+    _prefs['catalogCheckedAt'] as String? ??
+        _prefs['headCheckedAt'] as String? ??
+        '',
+  );
+  DateTime? get catalogFailedAt =>
+      DateTime.tryParse(_prefs['catalogFailedAt'] as String? ?? '');
+  String? get catalogIssue => _prefs['catalogIssue'] as String?;
+
+  LibraryScrapeResult? scrapeResult(String id, LibraryScrapeStage stage) =>
+      _scrapeResults['$id|${stage.name}'];
+
+  LibraryScrapeRow? scrapeRow(String id) {
+    final entry = _entries[id];
+    if (entry == null || entry.authored) return null;
+    final offline = switch (availability(id)) {
+      LibraryAvailability.play => LibraryOfflineStatus.native,
+      LibraryAvailability.view => LibraryOfflineStatus.worksheet,
+      LibraryAvailability.original when saved(id) =>
+        LibraryOfflineStatus.reference,
+      LibraryAvailability.original when editionChoices(id).isNotEmpty =>
+        LibraryOfflineStatus.editions,
+      LibraryAvailability.original => LibraryOfflineStatus.none,
+    };
+    return LibraryScrapeRow(
+      entry,
+      offline,
+      scrapeResult(id, LibraryScrapeStage.detail),
+      scrapeResult(id, LibraryScrapeStage.download),
+      _jobs[id],
+    );
+  }
+
+  Iterable<LibraryScrapeRow> get scrapeRows =>
+      _entries.keys.map(scrapeRow).nonNulls;
+
+  bool staleScrape(String id, LibraryScrapeResult result) {
+    final current = _entries[id]?.revision;
+    return (current != null &&
+            current.isNotEmpty &&
+            current != result.revision) ||
+        result.discoveryVersion != libraryDiscoveryVersion ||
+        (result.stage == LibraryScrapeStage.download &&
+            result.importerVersion != LibraryImport.resolverVersion);
+  }
+
+  bool canCheckScrape(String id, LibraryScrapeStage stage) {
+    final entry = _entries[id];
+    if (_disposed || entry == null || entry.authored || entry.withdrawn)
+      return false;
+    final retry = scrapeResult(id, stage)?.retryAt;
+    return retry == null || !_now().isBefore(retry);
+  }
+
+  Future<void> checkScrape(
+    String id,
+    LibraryScrapeStage stage, {
+    String language = 'en',
+  }) {
+    if (!canCheckScrape(id, stage)) return Future.value();
+    final key = '$id|${stage.name}';
+    return _manualScrapeChecks.putIfAbsent(key, () async {
+      try {
+        if (stage == LibraryScrapeStage.detail) {
+          await details(id, refresh: true, language: language);
+        } else {
+          await requestDownload(id, replace: true);
+          if (_jobs[id]?.state == LibraryJobState.queued ||
+              _jobs[id]?.state == LibraryJobState.downloading) {
+            final result = Completer<void>();
+            void checkSettled() {
+              final state = _jobs[id]?.state;
+              if (!result.isCompleted &&
+                  (_disposed ||
+                      (state != LibraryJobState.queued &&
+                          state != LibraryJobState.downloading))) {
+                result.complete();
+              }
+            }
+
+            addListener(checkSettled);
+            try {
+              checkSettled();
+              await result.future;
+            } finally {
+              removeListener(checkSettled);
+            }
+          }
+        }
+      } on FormatException {
+        // The structured outcome remains visible in Scrape results.
+      } on LibraryRequestFailure {
+        // The structured outcome remains visible in Scrape results.
+      } finally {
+        _manualScrapeChecks.remove(key);
+      }
+    });
+  }
+
+  Future<void> _restoreScrapeEvidence() async {
+    final migrated = <String, List<LibraryScrapeResult>>{};
+    void add(String id, LibraryScrapeResult result) {
+      migrated.putIfAbsent(id, () => []).add(result);
+    }
+
+    for (final entry in _entries.values) {
+      final checkedAt = entry.detailRead;
+      if (entry.authored ||
+          checkedAt == null ||
+          scrapeResult(entry.id, LibraryScrapeStage.detail) != null) {
+        continue;
+      }
+      final attempt = _ScrapeAttempt(
+        ++_scrapeSequence,
+        entry,
+        LibraryScrapeStage.detail,
+      )..route = entry.portal;
+      add(
+        entry.id,
+        _makeScrapeResult(
+          attempt,
+          entry.withdrawn
+              ? LibraryScrapeReason.withdrawn
+              : LibraryScrapeReason.parsed,
+          checkedAt: checkedAt,
+          discoveryVersion: entry.discoveryVersion,
+          importerVersion: 0,
+        ),
+      );
+    }
+
+    // A current local download only proves what is installed. Require a
+    // matching retained terminal trace before marking old download coverage.
+    final inspected = <String>{};
+    for (final event in _events.reversed) {
+      if (!const {'Saved', 'Failed', 'Paused'}.contains(event.stage) ||
+          !inspected.add(event.puzzleId) ||
+          scrapeResult(event.puzzleId, LibraryScrapeStage.download) != null) {
+        continue;
+      }
+      final download = _downloads[event.puzzleId];
+      if (event.stage != 'Saved' || download == null) continue;
+      final reason = switch (download.availability) {
+        LibraryAvailability.play
+            when event.message == 'Native puzzle ready to play offline.' =>
+          LibraryScrapeReason.native,
+        LibraryAvailability.view
+            when event.message == 'Diagram saved for an offline worksheet.' &&
+                download.entry.content == null &&
+                download.entry.alternativeContent.isEmpty =>
+          LibraryScrapeReason.worksheet,
+        _ => null,
+      };
+      if (reason == null) continue;
+      final attempt =
+          _ScrapeAttempt(
+              ++_scrapeSequence,
+              download.entry,
+              LibraryScrapeStage.download,
+            )
+            ..route = Uri.tryParse(
+              download.provenance['resolvedUrl'] as String? ?? '',
+            );
+      add(
+        event.puzzleId,
+        _makeScrapeResult(
+          attempt,
+          reason,
+          checkedAt: event.time,
+          discoveryVersion: download.entry.discoveryVersion,
+          importerVersion: download.provenance['resolverVersion'] as int? ?? 0,
+        ),
+      );
+    }
+
+    if (migrated.isEmpty) return;
+    await _db.transaction(() async {
+      for (final MapEntry(key: id, value: results) in migrated.entries) {
+        for (final result in results) {
+          await _writeScrape(id, result);
+        }
+      }
+    });
+    for (final MapEntry(key: id, value: results) in migrated.entries) {
+      for (final result in results) {
+        _rememberScrape(id, result);
+      }
+    }
+  }
+
+  LibraryScrapeResult _makeScrapeResult(
+    _ScrapeAttempt attempt,
+    LibraryScrapeReason reason, {
+    DateTime? checkedAt,
+    DateTime? retryAt,
+    DateTime? recoveredAt,
+    int? discoveryVersion,
+    int? importerVersion,
+  }) {
+    final now = checkedAt ?? _now().toUtc();
+    final old = scrapeResult(attempt.entry.id, attempt.stage);
+    final success =
+        reason == LibraryScrapeReason.parsed ||
+        reason == LibraryScrapeReason.native ||
+        reason == LibraryScrapeReason.worksheet ||
+        reason == LibraryScrapeReason.recovered;
+    return LibraryScrapeResult(
+      attempt: attempt.id,
+      stage: attempt.stage,
+      reason: reason,
+      checkedAt: now,
+      locale: attempt.locale ?? attempt.entry.language,
+      revision: attempt.entry.revision,
+      discoveryVersion: discoveryVersion ?? libraryDiscoveryVersion,
+      importerVersion: importerVersion ?? LibraryImport.resolverVersion,
+      lastSuccess: success ? recoveredAt ?? now : old?.lastSuccess,
+      route: LibraryEvent.describeUri(
+        reason.issue ? attempt.issueRoute ?? attempt.route : attempt.route,
+      ),
+      httpStatus: reason.issue
+          ? attempt.issueStatus ?? attempt.status
+          : attempt.status,
+      retryAt: retryAt,
+      recoveredAt: recoveredAt,
+    );
+  }
+
+  Future<void> _writeScrape(String id, LibraryScrapeResult result) =>
+      _db.write('scrape_results', '$id|${result.stage.name}', result.toJson());
+
+  void _rememberScrape(String id, LibraryScrapeResult result) {
+    final key = '$id|${result.stage.name}';
+    if ((_scrapeResults[key]?.attempt ?? 0) <= result.attempt) {
+      _scrapeResults[key] = result;
+    }
   }
 
   Iterable<LibraryEntry> get entries => _entries.values;
@@ -437,6 +710,126 @@ class LibraryStore extends ChangeNotifier {
   Iterable<LibraryDownload> archivedDownloads(String id) => _archives.entries
       .where((item) => item.key.startsWith('$id|archive|'))
       .map((item) => item.value);
+
+  List<LibraryDownload> editionChoices(String id) => [
+    for (final edition in archivedDownloads(id))
+      if (edition.provenance['sourceEditionLabel'] is String) edition,
+  ];
+
+  Future<void> selectEdition(String id, String fingerprint) async {
+    if (_disposed || _downloadAttempts.containsKey(id)) return;
+    final chosen = _archives['$id|archive|$fingerprint'];
+    if (chosen?.provenance['sourceEditionLabel'] is! String) return;
+    final edition = chosen!;
+    final previous = _downloads[id];
+    final previousFingerprint = previous?.provenance['fingerprint'] as String?;
+    final existing = scrapeResult(id, LibraryScrapeStage.download);
+    final attempt = _ScrapeAttempt(
+      ++_scrapeSequence,
+      _entries[id] ?? edition.entry,
+      LibraryScrapeStage.download,
+    )..route = Uri.tryParse(edition.provenance['resolvedUrl'] as String? ?? '');
+    final selected = _makeScrapeResult(
+      attempt,
+      LibraryScrapeReason.native,
+      checkedAt: existing?.checkedAt,
+    );
+    await _db.transaction(() async {
+      if (previous != null &&
+          previousFingerprint != null &&
+          previousFingerprint != fingerprint) {
+        await _db.write(
+          'downloads',
+          '$id|archive|$previousFingerprint',
+          previous.toJson(),
+        );
+      }
+      await _db.write('downloads', id, edition.toJson());
+      await _writeScrape(id, selected);
+    });
+    if (_disposed) return;
+    if (previous != null &&
+        previousFingerprint != null &&
+        previousFingerprint != fingerprint) {
+      _archives['$id|archive|$previousFingerprint'] = previous;
+    }
+    _downloads[id] = edition;
+    _rememberScrape(id, selected);
+    _changed();
+  }
+
+  Future<void> _recordEditionChoices(
+    String id,
+    _ScrapeAttempt attempt,
+    List<LibraryDownload> editions,
+    LibraryDownload? previous,
+  ) async {
+    final prepared = <String, LibraryDownload>{};
+    for (final candidate in editions) {
+      final hash = candidate.provenance['fingerprint'] as String;
+      final key = '$id|archive|$hash';
+      // Keep an already played edition's revision, even if it predates the
+      // chooser. Give every new, distinct choice an independent save identity.
+      final existing =
+          _archives[key] ??
+          (previous?.provenance['fingerprint'] == hash ? previous : null);
+      final pin =
+          existing?.entry.revision ??
+          '${candidate.entry.revision}~${hash.substring(0, 12)}';
+      prepared[key] = LibraryDownload(
+        candidate.entry.withData({'revision': pin}),
+        board: candidate.board,
+        refs: candidate.refs,
+        diagram: existing?.diagram ?? candidate.diagram,
+        manual: candidate.manual,
+        finalCheck: candidate.finalCheck,
+        definition: candidate.definition,
+        provenance: candidate.provenance,
+        supportReasons: candidate.supportReasons,
+        assetManifest: candidate.assetManifest,
+      );
+    }
+    final keepSelected =
+        previous?.provenance['sourceEditionLabel'] is String &&
+        prepared.values.any(
+          (candidate) =>
+              candidate.provenance['fingerprint'] ==
+              previous?.provenance['fingerprint'],
+        );
+    attempt.clearIssue();
+    final outcome = _makeScrapeResult(
+      attempt,
+      keepSelected
+          ? LibraryScrapeReason.native
+          : LibraryScrapeReason.editionChoice,
+    );
+    final committed = await _db.transaction(() async {
+      if (!_jobAllowed(id, attempt)) return false;
+      for (final item in prepared.entries) {
+        await _db.write('downloads', item.key, item.value.toJson());
+      }
+      await _db.write('preferences', 'source', {
+        ..._prefs,
+        'dismissed': _dismissed.toList(),
+        'settled': {..._settled, id: _acquisitionKey(attempt.entry)},
+      });
+      await _writeScrape(id, outcome);
+      await _db.erase('jobs', id);
+      return true;
+    });
+    if (!committed) return;
+    _archives.addAll(prepared);
+    _settled[id] = _acquisitionKey(attempt.entry);
+    _rememberScrape(id, outcome);
+    if (_jobAllowed(id, attempt)) _jobs.remove(id);
+    _record(
+      id,
+      'Edition choice',
+      'Verified ${prepared.length} authored editions offline.',
+      attempt.route,
+    );
+  }
+
   LibraryEntry? entry(String id) => _entries[id];
   LibraryDownload? download(String id) =>
       _downloads[id] ??
@@ -459,12 +852,21 @@ class LibraryStore extends ChangeNotifier {
       .map((download) => download.board!)
       .toList();
 
+  bool matchesSourceEdition(LibraryDownload download, LibraryEntry catalog) =>
+      download.entry.revision == catalog.revision ||
+      (download.provenance['sourceEditionLabel'] is String &&
+          download.entry.revision.startsWith('${catalog.revision}~'));
+
   bool saved(String id) => _downloads[id] != null;
   String availabilityLabel(String id) {
     final value = availability(id);
     if (value != LibraryAvailability.original) return value.label;
     if (_downloads.containsKey(id))
       return 'Saved reference · player unavailable';
+    if (_entries[id]?.editionLabels.isNotEmpty == true &&
+        editionChoices(id).isNotEmpty) {
+      return LibraryOfflineStatus.editions.label;
+    }
     if (_settled.containsKey(id) ||
         _jobs[id]?.state == LibraryJobState.failed) {
       return 'No offline puzzle saved';
@@ -530,13 +932,17 @@ class LibraryStore extends ChangeNotifier {
     final rows = _entries.values.where((entry) {
       final active = _downloads[entry.id]?.entry ?? entry;
       final status = _latest[entry.id]?.progress ?? LibraryProgress.unplayed;
-      return (!entry.withdrawn || saved(entry.id)) &&
+      final locallyAvailable =
+          saved(entry.id) ||
+          (_entries[entry.id]?.editionLabels.isNotEmpty == true &&
+              editionChoices(entry.id).isNotEmpty);
+      return (!entry.withdrawn || locallyAvailable) &&
           (authored == null || entry.authored == authored) &&
           (query.isEmpty ||
               '${entry.title} ${entry.author} ${entry.id}'
                   .toLowerCase()
                   .contains(query)) &&
-          (!onlySaved || saved(entry.id)) &&
+          (!onlySaved || locallyAvailable) &&
           (!featured || entry.videos.isNotEmpty) &&
           (size == null || active.size == size) &&
           (difficulty == null || entry.difficulty == difficulty) &&
@@ -628,6 +1034,7 @@ class LibraryStore extends ChangeNotifier {
     syncMessage = null;
     _changed();
     var failed = false;
+    var fetchingCatalog = false;
     try {
       if (refresh) {
         _prefs['next'] = libraryListing.toString();
@@ -652,6 +1059,7 @@ class LibraryStore extends ChangeNotifier {
       final seen = <String>{};
       final knownIds = <String>{};
       while ((!complete || latestOnly) && !_disposed) {
+        fetchingCatalog = true;
         if (!seen.add(head))
           throw const FormatException('The source repeated a catalog page.');
         final url = Uri.parse(head);
@@ -686,7 +1094,7 @@ class LibraryStore extends ChangeNotifier {
           );
         }
         final next = !latestOnly || discovered ? page.next : null;
-        final nextPrefs = latestOnly
+        final cursorPrefs = latestOnly
             ? {
                 'headNext': next?.toString(),
                 if (next == null) 'headCheckedAt': _now().toIso8601String(),
@@ -698,6 +1106,12 @@ class LibraryStore extends ChangeNotifier {
                 if (url.queryParameters['start'] == null)
                   'headCheckedAt': _now().toIso8601String(),
               };
+        final nextPrefs = {
+          ...cursorPrefs,
+          'catalogCheckedAt': _now().toIso8601String(),
+          'catalogFailedAt': null,
+          'catalogIssue': null,
+        };
         await _db.transaction(() async {
           for (final entry in committed) {
             await _db.write('catalog', entry.id, entry.toJson());
@@ -710,6 +1124,7 @@ class LibraryStore extends ChangeNotifier {
           });
         });
         _prefs.addAll(nextPrefs);
+        fetchingCatalog = false;
         for (final entry in committed) {
           _entries[entry.id] = entry;
         }
@@ -756,17 +1171,27 @@ class LibraryStore extends ChangeNotifier {
       if (_disposed) return;
       syncMessage = error.message;
       _record('', 'Catalog', error.message);
+      if (fetchingCatalog)
+        await _recordCatalogFailure(_requestReason(error).label);
       failed = true;
       if (error.retry) _scheduleSync(error.seconds);
     } on FormatException catch (error) {
       syncMessage = error.message;
       _record('', 'Catalog', error.message);
+      if (fetchingCatalog)
+        await _recordCatalogFailure('Catalog page could not be read');
       failed = true;
     } finally {
       syncing = false;
       if (!failed) syncMessage = null;
       _changed();
     }
+  }
+
+  Future<void> _recordCatalogFailure(String reason) async {
+    _prefs['catalogIssue'] = reason;
+    _prefs['catalogFailedAt'] = _now().toUtc().toIso8601String();
+    await _persistPreferences();
   }
 
   void _scheduleSync(int sourceDelay) {
@@ -793,6 +1218,7 @@ class LibraryStore extends ChangeNotifier {
     final old = _entries[id]!;
     if (_disposed ||
         old.authored ||
+        !canCheckScrape(id, LibraryScrapeStage.detail) ||
         (!refresh &&
             old.discoveryVersion == libraryDiscoveryVersion &&
             old.detailRead != null &&
@@ -801,71 +1227,178 @@ class LibraryStore extends ChangeNotifier {
       return Future.value(old);
     }
     final key = '$id|$language';
-    return _inFlightDetails.putIfAbsent(
-      key,
-      () => _fetchDetails(old, language, logEvents).whenComplete(() {
+    return _inFlightDetails.putIfAbsent(key, () {
+      final attempt = _ScrapeAttempt(
+        ++_scrapeSequence,
+        old,
+        LibraryScrapeStage.detail,
+      );
+      _detailGenerations[id] = attempt.id;
+      return _fetchDetails(attempt, language, logEvents).whenComplete(() {
         _inFlightDetails.remove(key);
-      }),
-    );
+        if (_detailGenerations[id] == attempt.id) {
+          _detailGenerations.remove(id);
+        }
+      });
+    });
   }
 
   Future<LibraryEntry> _fetchDetails(
-    LibraryEntry old,
+    _ScrapeAttempt attempt,
     String selected,
     bool logEvents,
   ) async {
+    final old = attempt.entry;
     final languages = {selected, ...old.languages, 'en', 'de'};
-    LibraryDetail? detail;
-    for (final language in languages) {
-      final url = old.portal.replace(
-        queryParameters: {'chlang': language, 'id': old.id},
-      );
-      final response = logEvents
-          ? await _trackedFetch(old.id, url)
-          : await _fetch(url);
-      if (_disposed) return old;
-      if ([404, 410].contains(response.status)) {
-        if (response.status == 410) {
-          final retired = old.withData({
-            'withdrawn': true,
-            'detailRead': _now().toIso8601String(),
-          });
-          await _setEntry(retired);
-          return retired;
-        }
-        continue;
-      }
-      try {
-        final candidate = parseLibraryDetail(
-          requireLibraryResponse(response).text,
-          old,
-          url,
-          _now(),
-          trace: logEvents
-              ? (stage, message, uri) => _record(old.id, stage, message, uri)
-              : null,
+    try {
+      for (final language in languages) {
+        final url = old.portal.replace(
+          queryParameters: {'chlang': language, 'id': old.id},
         );
-        if (candidate.entry.rules.isEmpty &&
-            candidate.entry.content == null &&
-            candidate.entry.diagram == null &&
-            !candidate.entry.withdrawn)
-          continue;
-        detail = candidate;
-        break;
-      } on FormatException catch (error) {
-        if (logEvents) _record(old.id, 'Source page', error.message, url);
-        if (language == languages.last) rethrow;
+        attempt
+          ..locale = language
+          ..route = url
+          ..status = null;
+        final response = logEvents
+            ? await _trackedFetch(old.id, url)
+            : await _fetch(url);
+        if (_disposed) return old;
+        attempt.response(url, response.status);
+        if (response.status == 410) {
+          return _completeDetails(
+            attempt,
+            old.withData({
+              'withdrawn': true,
+              'language': language,
+              'detailRead': _now().toIso8601String(),
+            }),
+          );
+        }
+        if (response.status == 404) continue;
+        try {
+          final detail = parseLibraryDetail(
+            requireLibraryResponse(response).text,
+            old,
+            url,
+            _now(),
+            trace: logEvents
+                ? (stage, message, uri) => _record(old.id, stage, message, uri)
+                : null,
+          );
+          if (detail.entry.rules.isEmpty &&
+              detail.entry.content == null &&
+              detail.entry.diagram == null &&
+              !detail.entry.withdrawn) {
+            attempt
+              ..issueReason = LibraryScrapeReason.layout
+              ..issueRoute = url
+              ..issueStatus = response.status;
+            continue;
+          }
+          final videos = await _verifyVideos(detail, old.videos);
+          return _completeDetails(
+            attempt,
+            detail.entry.withData({
+              'requestedLanguage': selected,
+              'videos': videos.map((video) => video.toJson()).toList(),
+            }),
+          );
+        } on FormatException catch (error) {
+          if (logEvents) _record(old.id, 'Source page', error.message, url);
+          attempt
+            ..issueReason = LibraryScrapeReason.layout
+            ..issueRoute = url
+            ..issueStatus = response.status;
+          if (language == languages.last) rethrow;
+        }
+      }
+      throw const FormatException('Source puzzle text could not be read.');
+    } on LibraryRequestFailure catch (error) {
+      attempt
+        ..issueRoute = attempt.route
+        ..issueStatus = error.status ?? attempt.status;
+      await _failDetails(
+        attempt,
+        _requestReason(error),
+        retry: error.retry
+            ? Duration(seconds: error.seconds > 30 ? error.seconds : 30)
+            : null,
+      );
+      rethrow;
+    } on FormatException {
+      await _failDetails(
+        attempt,
+        attempt.issueReason ??
+            (attempt.status == 404
+                ? LibraryScrapeReason.missingPage
+                : LibraryScrapeReason.layout),
+      );
+      rethrow;
+    }
+  }
+
+  Future<LibraryEntry> _completeDetails(
+    _ScrapeAttempt attempt,
+    LibraryEntry entry,
+  ) async {
+    attempt
+      ..entry = entry
+      ..locale = entry.language
+      ..clearIssue();
+    final result = _makeScrapeResult(
+      attempt,
+      entry.withdrawn
+          ? LibraryScrapeReason.withdrawn
+          : LibraryScrapeReason.parsed,
+    );
+    final didCommit = await _db.transaction(() async {
+      if (_disposed || _detailGenerations[entry.id] != attempt.id) return false;
+      await _db.write('catalog', entry.id, entry.toJson());
+      await _writeScrape(entry.id, result);
+      return true;
+    });
+    if (didCommit) {
+      _rememberScrape(entry.id, result);
+      if (!_disposed && _detailGenerations[entry.id] == attempt.id) {
+        _entries[entry.id] = entry;
+        _blockedDetails.remove(entry.id);
+        _changed();
       }
     }
-    if (detail == null)
-      throw const FormatException('Source puzzle text could not be read.');
-    final videos = await _verifyVideos(detail, old.videos);
-    final entry = detail.entry.withData({
-      'requestedLanguage': selected,
-      'videos': videos.map((video) => video.toJson()).toList(),
+    return didCommit ? entry : (_entries[entry.id] ?? entry);
+  }
+
+  Future<void> _failDetails(
+    _ScrapeAttempt attempt,
+    LibraryScrapeReason reason, {
+    Duration? retry,
+  }) async {
+    if (_disposed || _detailGenerations[attempt.entry.id] != attempt.id) return;
+    final result = _makeScrapeResult(
+      attempt,
+      reason,
+      retryAt: retry == null ? null : _now().toUtc().add(retry),
+    );
+    final didCommit = await _db.transaction(() async {
+      if (_disposed || _detailGenerations[attempt.entry.id] != attempt.id) {
+        return false;
+      }
+      await _writeScrape(attempt.entry.id, result);
+      return true;
     });
-    if (!_disposed) await _setEntry(entry);
-    return entry;
+    if (didCommit) {
+      _rememberScrape(attempt.entry.id, result);
+      _changed();
+    }
+  }
+
+  LibraryScrapeReason _requestReason(LibraryRequestFailure error) {
+    if (error.status == 429 || (error.retry && error.seconds > 0)) {
+      return LibraryScrapeReason.rateLimit;
+    }
+    return error.retry
+        ? LibraryScrapeReason.connection
+        : LibraryScrapeReason.missingPage;
   }
 
   Future<List<LibraryVideo>> _verifyVideos(
@@ -974,34 +1507,41 @@ class LibraryStore extends ChangeNotifier {
   }
 
   Future<void> requestDownload(String id, {bool replace = false}) async {
-    if (_disposed) return;
-    final entry = _entries[id];
-    if (entry == null || entry.authored || entry.withdrawn) return;
-    if (!replace && _downloads[id]?.availability == LibraryAvailability.play)
+    if (!canCheckScrape(id, LibraryScrapeStage.download) ||
+        !canCheckScrape(id, LibraryScrapeStage.detail) ||
+        !_enqueueing.add(id)) {
       return;
-    _dismissed.remove(id);
-    _settled.remove(id);
-    await _persistPreferences();
-    if (_disposed) return;
-    final existing = _jobs[id];
-    await _putJob(
-      LibraryJob(
-        id,
-        entry.revision,
-        true,
-        existing?.state == LibraryJobState.downloading
-            ? LibraryJobState.downloading
-            : LibraryJobState.queued,
-      ),
-    );
-    _changed();
-    unawaited(_drain());
+    }
+    try {
+      final entry = _entries[id]!;
+      if (!replace &&
+          _downloads[id]?.availability == LibraryAvailability.play) {
+        return;
+      }
+      final existing = _jobs[id];
+      if (existing?.state == LibraryJobState.downloading ||
+          existing?.state == LibraryJobState.queued)
+        return;
+      _dismissed.remove(id);
+      _settled.remove(id);
+      await _persistPreferences();
+      if (_disposed || _dismissed.contains(id)) return;
+      await _putJob(
+        LibraryJob(id, entry.revision, true, LibraryJobState.queued),
+      );
+      _changed();
+      unawaited(_drain());
+    } finally {
+      _enqueueing.remove(id);
+    }
   }
 
   Future<void> cancelDownload(String id) async {
     if (_disposed) return;
     if (_jobs.containsKey(id)) _record(id, 'Download', 'Cancelled.');
     _dismissed.add(id);
+    _downloadAttempts.remove(id);
+    _explicitRetries.remove(id);
     await _forgetJob(id);
     if (_disposed) return;
     await _persistPreferences();
@@ -1016,28 +1556,69 @@ class LibraryStore extends ChangeNotifier {
   }
 
   Future<void> retryDownload(String id) async {
-    if (_disposed) return;
+    final row = scrapeRow(id);
     final job = _jobs[id];
-    if (job == null) return;
-    final entry = _entries[id];
-    if (job.state == LibraryJobState.failed && entry != null) {
-      await _setEntry(entry.withData({'detailRead': null}));
+    if (row == null ||
+        !canCheckScrape(id, LibraryScrapeStage.detail) ||
+        job == null ||
+        (job.state != LibraryJobState.failed &&
+            job.state != LibraryJobState.paused) ||
+        !_enqueueing.add(id)) {
+      return;
     }
-    await _putJob(LibraryJob(id, job.revision, true, LibraryJobState.queued));
-    _changed();
-    unawaited(_drain());
+    try {
+      if (!canCheckScrape(id, LibraryScrapeStage.download)) {
+        // The queue's existing explicit retry handles a restored connection.
+        // A source's rate limit still applies to every entry point.
+        if (row.download?.reason != LibraryScrapeReason.connection) return;
+        _explicitRetries.add(id);
+      }
+      if (job.state == LibraryJobState.failed) {
+        await _setEntry(row.entry.withData({'detailRead': null}));
+      }
+      if (_disposed || _jobs[id] != job || _dismissed.contains(id)) {
+        _explicitRetries.remove(id);
+        return;
+      }
+      await _putJob(LibraryJob(id, job.revision, true, LibraryJobState.queued));
+      _changed();
+      unawaited(_drain());
+    } finally {
+      _enqueueing.remove(id);
+    }
   }
 
   Future<void> resumeDownloads() async {
     for (final job in _jobs.values.toList()) {
       if (_disposed) return;
-      if (job.state == LibraryJobState.paused && (job.manual || automatic)) {
+      if (job.state == LibraryJobState.paused &&
+          (job.manual || automatic) &&
+          canCheckScrape(job.id, LibraryScrapeStage.detail) &&
+          canCheckScrape(job.id, LibraryScrapeStage.download)) {
         await _putJob(
           LibraryJob(job.id, job.revision, job.manual, LibraryJobState.queued),
         );
       }
     }
     await _drain();
+    if (_disposed) return;
+    final laterRetries =
+        _jobs.values
+            .where(
+              (job) =>
+                  job.state == LibraryJobState.paused &&
+                  (job.manual || automatic),
+            )
+            .expand(
+              (job) => LibraryScrapeStage.values
+                  .map((stage) => scrapeResult(job.id, stage)?.retryAt)
+                  .nonNulls,
+            )
+            .where((time) => time.isAfter(_now()))
+            .toList()
+          ..sort();
+    if (laterRetries.isNotEmpty)
+      _scheduleJobRetry(laterRetries.first.difference(_now()));
   }
 
   Future<void> _enqueueAutomatic() async {
@@ -1055,8 +1636,10 @@ class LibraryStore extends ChangeNotifier {
                   (_downloads[entry.id]?.availability !=
                           LibraryAvailability.play ||
                       (entry.revision.isNotEmpty &&
-                          _downloads[entry.id]!.entry.revision !=
-                              entry.revision)) &&
+                          !matchesSourceEdition(
+                            _downloads[entry.id]!,
+                            entry,
+                          ))) &&
                   !_jobs.containsKey(entry.id) &&
                   !_dismissed.contains(entry.id) &&
                   _settled[entry.id] != _acquisitionKey(entry),
@@ -1096,7 +1679,10 @@ class LibraryStore extends ChangeNotifier {
                 .where(
                   (job) =>
                       (job.manual || automatic) &&
-                      (job.state == LibraryJobState.queued),
+                      job.state == LibraryJobState.queued &&
+                      canCheckScrape(job.id, LibraryScrapeStage.detail) &&
+                      (_explicitRetries.contains(job.id) ||
+                          canCheckScrape(job.id, LibraryScrapeStage.download)),
                 )
                 .toList()
               ..sort(
@@ -1108,6 +1694,7 @@ class LibraryStore extends ChangeNotifier {
               );
         if (candidates.isEmpty) break;
         final selected = candidates.first;
+        _explicitRetries.remove(selected.id);
         await _putJob(
           LibraryJob(
             selected.id,
@@ -1117,50 +1704,55 @@ class LibraryStore extends ChangeNotifier {
           ),
         );
         _changed();
+        if (!_jobAllowed(selected.id)) continue;
+        final attempt = _ScrapeAttempt(
+          ++_scrapeSequence,
+          _entries[selected.id]!,
+          LibraryScrapeStage.download,
+        );
+        _downloadAttempts[selected.id] = attempt;
         try {
-          await _runJob(selected.id);
+          await _runJob(selected.id, attempt);
         } on LibraryRequestFailure catch (error) {
           if (_disposed) return;
-          final active = _jobs[selected.id];
-          if (active == null) continue;
-          await _putJob(
-            LibraryJob(
-              active.id,
-              active.revision,
-              active.manual,
-              error.retry ? LibraryJobState.paused : LibraryJobState.failed,
-              reason: error.message,
-            ),
+          if (!_jobAllowed(selected.id, attempt)) continue;
+          final delay = Duration(
+            seconds: error.seconds > 30 ? error.seconds : 30,
+          );
+          if (attempt.route != null) attempt.issueRoute = attempt.route;
+          attempt.issueStatus = error.status ?? attempt.status;
+          await _failDownload(
+            selected.id,
+            attempt,
+            error.retry
+                ? _requestReason(error)
+                : attempt.issueReason ?? LibraryScrapeReason.brokenShare,
+            error.message,
+            retry: error.retry ? delay : null,
           );
           if (error.retry) {
-            _jobRetry?.cancel();
-            _jobRetry = Timer(
-              Duration(seconds: error.seconds > 30 ? error.seconds : 30),
-              () => unawaited(resumeDownloads()),
-            );
+            _scheduleJobRetry(delay);
             break;
           }
         } on FileSystemException {
-          await _pauseForStorage(selected.id);
+          await _pauseForStorage(selected.id, attempt);
           break;
         } on SqliteException catch (error) {
           if (error.resultCode != 13) rethrow; // SQLITE_FULL.
-          await _pauseForStorage(selected.id);
+          await _pauseForStorage(selected.id, attempt);
           break;
         } on FormatException catch (error) {
           if (_disposed) return;
-          final active = _jobs[selected.id];
-          if (active != null)
-            await _putJob(
-              LibraryJob(
-                active.id,
-                active.revision,
-                active.manual,
-                LibraryJobState.failed,
-                reason: error.message,
-              ),
-            );
+          await _failDownload(
+            selected.id,
+            attempt,
+            attempt.issueReason ?? LibraryScrapeReason.missingPackage,
+            error.message,
+          );
         } finally {
+          if (identical(_downloadAttempts[selected.id], attempt)) {
+            _downloadAttempts.remove(selected.id);
+          }
           _changed();
         }
       }
@@ -1169,7 +1761,12 @@ class LibraryStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _runJob(String id) async {
+  void _scheduleJobRetry(Duration delay) {
+    _jobRetry?.cancel();
+    _jobRetry = Timer(delay, () => unawaited(resumeDownloads()));
+  }
+
+  Future<void> _runJob(String id, _ScrapeAttempt attempt) async {
     final previous = _downloads[id];
     final selected = _entries[id]!;
     _record(
@@ -1179,15 +1776,44 @@ class LibraryStore extends ChangeNotifier {
           'Discovery $libraryDiscoveryVersion, resolver ${LibraryImport.resolverVersion}.',
       selected.portal,
     );
-    Future<LibraryResponse> fetch(Uri uri) => _trackedFetch(id, uri);
-    void trace(String stage, String message, Uri? uri) =>
-        _record(id, stage, message, uri);
+    Future<LibraryResponse> fetch(Uri uri) async {
+      attempt
+        ..route = uri
+        ..status = null;
+      final response = await _trackedFetch(id, uri);
+      attempt.response(uri, response.status);
+      return response;
+    }
+
+    void trace(String stage, String message, Uri? uri) {
+      _record(id, stage, message, uri);
+      if (stage == 'Verification' && !message.startsWith('Accepted')) {
+        attempt
+          ..issueRoute = uri
+          ..issueStatus = attempt.route == uri ? attempt.status : null
+          ..issueReason = LibraryScrapeReason.ambiguous;
+      }
+      if (stage == 'Decode' && !message.startsWith('Decoded')) {
+        attempt
+          ..issueRoute = uri
+          ..issueStatus = attempt.route == uri ? attempt.status : null
+          ..issueReason = LibraryScrapeReason.unsupported;
+      }
+      if (stage == 'Artwork') {
+        attempt
+          ..issueRoute = uri ?? attempt.route
+          ..issueStatus = attempt.status
+          ..issueReason = LibraryScrapeReason.artwork;
+      }
+    }
+
     final entry = await details(
       id,
       language: selected.requestedLanguage ?? selected.language,
       refresh: previous != null && _jobs[id]?.manual == true,
     );
-    if (_disposed || !_jobAllowed(id)) return;
+    if (_disposed || !_jobAllowed(id, attempt)) return;
+    attempt.entry = entry;
     if (entry.withdrawn) {
       _record(
         id,
@@ -1195,7 +1821,17 @@ class LibraryStore extends ChangeNotifier {
         'Puzzle withdrawn by the source.',
         entry.portal,
       );
-      await _forgetJob(id);
+      final result = _makeScrapeResult(attempt, LibraryScrapeReason.withdrawn);
+      final committed = await _db.transaction(() async {
+        if (!_jobAllowed(id, attempt)) return false;
+        await _writeScrape(id, result);
+        await _db.erase('jobs', id);
+        return true;
+      });
+      if (committed) {
+        _rememberScrape(id, result);
+        if (_jobAllowed(id, attempt)) _jobs.remove(id);
+      }
       return;
     }
     _record(
@@ -1207,19 +1843,31 @@ class LibraryStore extends ChangeNotifier {
     );
     LibraryDownload? result;
     try {
-      result = await LibraryImport.read(entry, fetch, trace: trace);
+      final choices = await LibraryImport.readEditionChoices(
+        entry,
+        fetch,
+        trace: trace,
+      );
+      if (!_jobAllowed(id, attempt)) return;
+      if (choices.length > 1) {
+        await _recordEditionChoices(id, attempt, choices, previous);
+        return;
+      }
+      result =
+          choices.singleOrNull ??
+          await LibraryImport.read(entry, fetch, trace: trace);
     } on LibraryRequestFailure catch (error) {
       trace('Resolver', error.message, null);
       if (error.retry) rethrow;
     }
-    if (_disposed || !_jobAllowed(id)) return;
+    if (_disposed || !_jobAllowed(id, attempt)) return;
     if (result?.availability != LibraryAvailability.play) {
       for (final language in entry.languages.where(
         (language) =>
             (language == 'en' || language == 'de') &&
             language != entry.language,
       )) {
-        if (!_jobAllowed(id) || _disposed) return;
+        if (!_jobAllowed(id, attempt) || _disposed) return;
         final uri = entry.portal.replace(
           queryParameters: {'chlang': language, 'id': id},
         );
@@ -1267,7 +1915,7 @@ class LibraryStore extends ChangeNotifier {
         if (result?.availability == LibraryAvailability.play) break;
       }
     }
-    if (_disposed || !_jobAllowed(id)) return;
+    if (_disposed || !_jobAllowed(id, attempt)) return;
     for (final reason in result?.supportReasons ?? const <String>[]) {
       trace('Import', reason, null);
     }
@@ -1293,31 +1941,47 @@ class LibraryStore extends ChangeNotifier {
         }
       }
     }
-    if (_disposed || !_jobAllowed(id)) return;
+    if (_disposed || !_jobAllowed(id, attempt)) return;
     if (result?.availability == LibraryAvailability.play &&
         previous?.diagram != null &&
         previous!.entry.revision == entry.revision) {
       result = result!.withDiagram(previous.diagram!);
     }
     final active = _jobs[id]!;
+    final hasShare =
+        entry.content != null || entry.alternativeContent.isNotEmpty;
+    final reason = switch (result?.availability) {
+      LibraryAvailability.play => LibraryScrapeReason.native,
+      LibraryAvailability.view when !hasShare => LibraryScrapeReason.worksheet,
+      LibraryAvailability.view =>
+        attempt.issueReason ?? LibraryScrapeReason.brokenShare,
+      LibraryAvailability.original =>
+        attempt.issueReason ?? LibraryScrapeReason.unsupported,
+      null when hasShare =>
+        attempt.issueReason ?? LibraryScrapeReason.brokenShare,
+      null => attempt.issueReason ?? LibraryScrapeReason.missingPackage,
+    };
+    if (result?.availability == LibraryAvailability.play) {
+      attempt.clearIssue();
+      final resolved = result!.provenance['resolvedUrl'] as String?;
+      if (resolved != null) attempt.route = Uri.tryParse(resolved);
+    }
     if ((result == null && active.manual) ||
         (previous != null &&
             (result?.availability.index ?? -1) < previous.availability.index)) {
-      await _putJob(
-        LibraryJob(
-          id,
-          entry.revision,
-          active.manual,
-          LibraryJobState.failed,
-          reason: previous != null
-              ? 'No better offline copy was found. Your saved copy is available.'
-              : 'No playable grid or downloadable puzzle diagram was found on the setter’s puzzle page.',
-        ),
+      await _failDownload(
+        id,
+        attempt,
+        reason,
+        previous != null
+            ? 'No better offline copy was found. Your saved copy is available.'
+            : 'No playable grid or downloadable puzzle diagram was found on the setter’s puzzle page.',
       );
       return;
     }
+    final scrape = _makeScrapeResult(attempt, reason);
     final logged = await _db.transaction(() async {
-      if (!_jobAllowed(id)) return false;
+      if (!_jobAllowed(id, attempt)) return false;
       if (result != null) {
         final previous = _downloads[id];
         final oldFingerprint = previous?.provenance['fingerprint'] as String?;
@@ -1339,10 +2003,12 @@ class LibraryStore extends ChangeNotifier {
         'dismissed': _dismissed.toList(),
         'settled': {..._settled, id: _acquisitionKey(entry)},
       });
+      await _writeScrape(id, scrape);
       await _db.erase('jobs', id);
       return true;
     });
     if (!logged) return;
+    _rememberScrape(id, scrape);
     _settled[id] = _acquisitionKey(entry);
     if (result != null) {
       final previous = _downloads[id];
@@ -1366,30 +2032,65 @@ class LibraryStore extends ChangeNotifier {
     });
   }
 
-  Future<void> _pauseForStorage(String id) async {
-    if (_disposed) return;
-    final active = _jobs[id];
-    if (active == null) return;
+  Future<void> _failDownload(
+    String id,
+    _ScrapeAttempt attempt,
+    LibraryScrapeReason reason,
+    String message, {
+    Duration? retry,
+  }) async {
+    if (_disposed || !_jobAllowed(id, attempt)) return;
+    final existing = _jobs[id]!;
+    final job = LibraryJob(
+      id,
+      attempt.entry.revision,
+      existing.manual,
+      retry != null || reason == LibraryScrapeReason.storage
+          ? LibraryJobState.paused
+          : LibraryJobState.failed,
+      reason: message,
+    );
+    final result = _makeScrapeResult(
+      attempt,
+      reason,
+      retryAt: retry == null ? null : _now().toUtc().add(retry),
+    );
     try {
-      await _putJob(
-        LibraryJob(
-          id,
-          active.revision,
-          active.manual,
-          LibraryJobState.paused,
-          reason: 'Waiting for room on the device.',
-        ),
-      );
+      final committed = await _db.transaction(() async {
+        if (!_jobAllowed(id, attempt)) return false;
+        await _db.write('jobs', id, job.toJson());
+        await _writeScrape(id, result);
+        return true;
+      });
+      if (!committed) return;
     } on SqliteException catch (error) {
       if (error.resultCode != 13) rethrow;
     } on FileSystemException {
-      // The paused state remains visible even if the disk cannot store it yet.
+      // A full disk can still show the issue until storage is available again.
     }
+    if (_jobAllowed(id, attempt)) _jobs[id] = job;
+    _rememberScrape(id, result);
+    _record(
+      id,
+      job.state == LibraryJobState.failed ? 'Failed' : 'Paused',
+      message,
+    );
   }
 
-  bool _jobAllowed(String id) {
+  Future<void> _pauseForStorage(String id, _ScrapeAttempt attempt) =>
+      _failDownload(
+        id,
+        attempt,
+        LibraryScrapeReason.storage,
+        'Waiting for room on the device.',
+      );
+
+  bool _jobAllowed(String id, [_ScrapeAttempt? attempt]) {
     final job = _jobs[id];
-    return job != null && !_dismissed.contains(id) && (job.manual || automatic);
+    return (attempt == null || identical(_downloadAttempts[id], attempt)) &&
+        job != null &&
+        !_dismissed.contains(id) &&
+        (job.manual || automatic);
   }
 
   Future<void> _putJob(LibraryJob job) async {
@@ -1428,6 +2129,7 @@ class LibraryStore extends ChangeNotifier {
 
   Future<void> _close() async {
     _disposed = true;
+    notifyListeners();
     _syncRetry?.cancel();
     _jobRetry?.cancel();
     for (final request in _activeRequests.toList()) {
@@ -1467,3 +2169,35 @@ List<LibraryEntry> _parseLibrarySeed(String data) => (jsonDecode(data) as List)
     .cast<Map<String, dynamic>>()
     .map(LibraryEntry.fromJson)
     .toList();
+
+class _ScrapeAttempt {
+  _ScrapeAttempt(this.id, this.entry, this.stage);
+
+  final int id;
+  LibraryEntry entry;
+  final LibraryScrapeStage stage;
+  Uri? route;
+  int? status;
+  String? locale;
+  Uri? issueRoute;
+  int? issueStatus;
+  LibraryScrapeReason? issueReason;
+
+  void response(Uri uri, int code) {
+    route = uri;
+    status = code;
+    if (code >= 400 &&
+        (stage == LibraryScrapeStage.detail ||
+            uri.host != entry.portal.host ||
+            uri.path != entry.portal.path)) {
+      issueRoute = uri;
+      issueStatus = code;
+    }
+  }
+
+  void clearIssue() {
+    issueRoute = null;
+    issueStatus = null;
+    issueReason = null;
+  }
+}

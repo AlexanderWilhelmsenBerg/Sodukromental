@@ -30,10 +30,12 @@ class LibraryRequestFailure implements Exception {
     this.message, {
     this.retry = true,
     this.seconds = 0,
+    this.status,
   });
   final String message;
   final bool retry;
   final int seconds;
+  final int? status;
   @override
   String toString() => message;
 }
@@ -154,6 +156,7 @@ LibraryResponse requireLibraryResponse(LibraryResponse response) {
     response.status == 429
         ? 'The source asked us to slow down.'
         : 'Source returned HTTP ${response.status}.',
+    status: response.status,
     retry: response.status == 429 || response.status >= 500,
     seconds:
         int.tryParse(response.headers[HttpHeaders.retryAfterHeader] ?? '') ?? 0,
@@ -291,7 +294,14 @@ LibraryDetail parseLibraryDetail(
   final difficulty = _difficulty(
     stats['difficulty:'] ?? stats['schwierigkeit:'],
   );
-  final candidates = _rankPlayerLinks(body, uri, _string(title), trace);
+  final editionLabels = <String, String>{};
+  final candidates = _rankPlayerLinks(
+    body,
+    uri,
+    _string(title),
+    trace,
+    editionLabels: editionLabels,
+  );
   final diagram = _selectPuzzleDiagram(body, uri, candidates, trace);
   trace?.call(
     'Setter page',
@@ -349,6 +359,7 @@ LibraryDetail parseLibraryDetail(
           .skip(1)
           .map((uri) => uri.toString())
           .toList(),
+      'editionLabels': editionLabels,
       'discoveryVersion': libraryDiscoveryVersion,
       'diagram': diagram?.toString(),
       'size': original.size ?? int.tryParse(sizeMatch?.group(1) ?? ''),
@@ -590,10 +601,11 @@ List<Uri> _rankPlayerLinks(
   Element body,
   Uri base,
   String title,
-  LibraryTrace? trace,
-) {
+  LibraryTrace? trace, {
+  Map<String, String>? editionLabels,
+}) {
   final normalizedTitle = _identityText(title);
-  final ranked = <(int, int, Uri)>[];
+  final ranked = <(int, int, Uri, String)>[];
   var otherLinks = 0;
   for (final (order, anchor) in body.querySelectorAll('a[href]').indexed) {
     final target = _link(base, anchor);
@@ -621,7 +633,7 @@ List<Uri> _rankPlayerLinks(
     if (image) score += 10;
     // A same-puzzle intermediate is a fallback after the direct share.
     if (isLibrarySetterLanding(target)) score -= 45;
-    ranked.add((score, order, target));
+    ranked.add((score, order, target, _anchorLabel(anchor)));
   }
   ranked.sort((a, b) {
     final evidence = b.$1.compareTo(a.$1);
@@ -633,6 +645,22 @@ List<Uri> _rankPlayerLinks(
       'Skipped $otherLinks links outside supported puzzle sources.',
       base,
     );
+  }
+  final bestScore = ranked.firstOrNull?.$1 ?? 0;
+  if (editionLabels != null && bestScore >= 30) {
+    final equal = {
+      for (final item in ranked.where((item) => item.$1 == bestScore))
+        item.$3: item.$4,
+    };
+    if (equal.length > 1) {
+      for (final (index, option) in equal.entries.take(4).indexed) {
+        final summary = option.value.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final label = summary.isEmpty || summary.contains('://')
+            ? 'Author link ${index + 1}'
+            : '${index + 1} · ${summary.length <= 64 ? summary : '${summary.substring(0, 63)}…'}';
+        editionLabels[option.key.toString()] = label;
+      }
+    }
   }
   return ranked.map((item) => item.$3).toSet().toList();
 }

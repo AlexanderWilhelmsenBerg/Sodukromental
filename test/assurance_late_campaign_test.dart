@@ -53,6 +53,10 @@ void main() {
       settle();
       expect(run.place(12, 4), isTrue);
       while (run.board.id != 'arrows') {
+        if (run.board.id == 'growth-9') {
+          expect(run.skipShatterAnimation(), isTrue);
+          expect(run.sortRemainingShatter(), isTrue);
+        }
         expect(run.advance(), isTrue);
         if (run.board.id == 'renban') {
           expect(run.board.eaten, {2: 1, 4: 2, 7: 1});

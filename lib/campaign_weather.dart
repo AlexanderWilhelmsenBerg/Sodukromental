@@ -8,13 +8,22 @@ class ColonyWeather {
   static const _rainDuration = 11000;
   int elapsed = 0, stored = 0, watered = 0;
   String? carrierId;
+  String? collectionSourceId;
+  int? collectionContour;
+  int get collectionDueAt => _due;
   int _due = 0, _lastPlanter = 0, _filledEpoch = -1;
+  bool _towerEnabled = false;
+  int _lastTowerEpoch = -1;
+  int get capacityLimit => _towerEnabled ? 12 : capacity;
+  int get showerIndex => elapsed ~/ _cycle;
   bool get showering => elapsed % _cycle < _rainDuration;
   final _sources = <String, int>{};
   final _pools = <String, int>{};
+  final _takenContours = <String, Set<int>>{};
   final _caughtThisShower = <String>{};
 
   int pool(String id) => _pools[id] ?? 0;
+  List<int> wetContours(String id) => _freeContours(id).take(pool(id)).toList();
   void observe(String id, int counters) {
     if (counters > 0) _sources[id] = counters;
   }
@@ -22,30 +31,68 @@ class ColonyWeather {
   void leave(String id) => _sources.remove(id);
   void drain(String id) {
     _pools.remove(id);
+    _takenContours.remove(id);
     _sources.remove(id);
   }
 
-  Set<String> _busyWorkers(Campaign campaign) => {
+  Iterable<int> _freeContours(String id) sync* {
+    final count = _sources[id] ?? 0;
+    if (pool(id) == 0) return;
+    final taken = _takenContours[id] ?? const <int>{};
+    for (var index = 0; index < count; index++) {
+      if (!taken.contains(index)) yield index;
+    }
+  }
+
+  bool _takeContour(String id, int contour) {
+    if (!_freeContours(id).contains(contour)) return false;
+    _takenContours.putIfAbsent(id, () => <int>{}).add(contour);
+    _pools[id] = pool(id) - 1;
+    return true;
+  }
+
+  void _builtTower() {
+    _towerEnabled = true;
+    _lastTowerEpoch = showerIndex;
+  }
+
+  Set<String> _busyWorkers(Campaign campaign, {bool excludeNeedy = true}) => {
     ...campaign.jobs.map((j) => j.workerId),
+    ...campaign._needs.trips.keys,
+    if (excludeNeedy)
+      for (final moment in campaign._socialMoments) ...[
+        moment.firstId,
+        moment.secondId,
+      ],
+    if (excludeNeedy)
+      for (final entry in campaign._needs.residents.entries)
+        if (entry.value._next != null) entry.key,
     ...campaign.offers.map((o) => o.workerId),
     ...campaign.fogStaffing.assignedWorkerIds.where(
-      (_) => campaign.board.fog != FogKind.none,
+      (_) =>
+          campaign.board.fog != FogKind.none &&
+          campaign._current.queue.any(
+            (request) => request.kind == TaskKind.torch,
+          ),
     ),
   };
 
   bool _scoop(String id, Campaign campaign) {
     if (carrierId != null ||
-        stored >= capacity ||
+        stored + campaign._needs.reservedReservoir >= capacityLimit ||
         pool(id) <= 0 ||
         !_sources.containsKey(id))
       return false;
     final busy = _busyWorkers(campaign);
-    final worker = campaign.creatures
+    final worker = campaign._workingCreatures
         .where((c) => !busy.contains(c.id))
         .firstOrNull;
     if (worker == null) return false;
-    _pools[id] = pool(id) - 1;
+    final contour = campaign._firstUnreservedContour(id);
+    if (contour == null || !_takeContour(id, contour)) return false;
     carrierId = worker.id;
+    collectionSourceId = id;
+    collectionContour = contour;
     _due = elapsed + 2300;
     return true;
   }
@@ -61,7 +108,18 @@ class ColonyWeather {
     if (elapsed ~/ _cycle != _filledEpoch) {
       _filledEpoch = elapsed ~/ _cycle;
       _caughtThisShower.clear();
-      _pools.removeWhere((id, n) => !_sources.containsKey(id));
+      _takenContours.clear();
+      _pools.clear();
+      if (_towerEnabled && _lastTowerEpoch < _filledEpoch) {
+        final room =
+            capacityLimit -
+            stored -
+            campaign._needs.reservedReservoir -
+            (carrierId == null ? 0 : 1);
+        stored += math.min(4, math.max(0, room));
+        _lastTowerEpoch = _filledEpoch;
+        changed = true;
+      }
     }
     if (showering) {
       for (final e in _sources.entries) {
@@ -72,12 +130,18 @@ class ColonyWeather {
         }
       }
     }
-    if (carrierId != null && _busyWorkers(campaign).contains(carrierId)) {
+    if (carrierId != null &&
+        _busyWorkers(campaign, excludeNeedy: false).contains(carrierId)) {
       // The resident keeps the bucket while a digit, lamp or building job takes priority.
       _due += delta;
     } else if (carrierId != null && elapsed >= _due) {
-      stored = math.min(stored + 1, capacity);
+      stored = math.min(
+        stored + 1,
+        capacityLimit - campaign._needs.reservedReservoir,
+      );
       carrierId = null;
+      collectionSourceId = null;
+      collectionContour = null;
       changed = true;
     } else if (carrierId == null && elapsed ~/ 4000 != previous ~/ 4000) {
       for (final id in _sources.keys) {
@@ -87,7 +151,10 @@ class ColonyWeather {
         }
       }
     }
-    if (stored >= 2 && elapsed - _lastPlanter >= 30000) {
+    if (stored > 4 &&
+        campaign.foodRations + campaign._needs.reservedRations <=
+            _ColonyNeeds.rationLimit - 2 &&
+        elapsed - _lastPlanter >= 30000) {
       stored--;
       watered++;
       _lastPlanter = elapsed;
@@ -101,17 +168,29 @@ class ColonyWeather {
     'stored': stored,
     'watered': watered,
     'carrier': carrierId,
+    'collectionSource': collectionSourceId,
+    'collectionContour': collectionContour,
     'due': _due,
     'planter': _lastPlanter,
     'epoch': _filledEpoch,
     'pools': Map.of(_pools),
+    'tower': _towerEnabled,
+    'towerEpoch': _lastTowerEpoch,
+    'takenContours': {
+      for (final entry in _takenContours.entries)
+        entry.key: entry.value.toList(),
+    },
     'caught': _caughtThisShower.toList(),
   };
   void _restore(Map<String, dynamic> v) {
     elapsed = math.max(0, v['elapsed'] as int? ?? 0);
-    stored = (v['stored'] as int? ?? 0).clamp(0, capacity);
+    _towerEnabled = v['tower'] == true;
+    _lastTowerEpoch = v['towerEpoch'] as int? ?? -1;
+    stored = (v['stored'] as int? ?? 0).clamp(0, capacityLimit);
     watered = math.max(0, v['watered'] as int? ?? 0);
     carrierId = v['carrier'] as String?;
+    collectionSourceId = v['collectionSource'] as String?;
+    collectionContour = v['collectionContour'] as int?;
     _due = v['due'] as int? ?? 0;
     _lastPlanter = v['planter'] as int? ?? 0;
     _filledEpoch = v['epoch'] as int? ?? -1;
@@ -120,6 +199,14 @@ class ColonyWeather {
       ..clear()
       ..addAll(
         _map(v['pools']).map((k, n) => MapEntry(k, (n as int).clamp(0, 4))),
+      );
+    _takenContours
+      ..clear()
+      ..addAll(
+        _map(v['takenContours']).map(
+          (id, contours) =>
+              MapEntry(id, _list<int>(contours).where((n) => n >= 0).toSet()),
+        ),
       );
     _caughtThisShower
       ..clear()

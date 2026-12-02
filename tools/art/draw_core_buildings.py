@@ -336,6 +336,69 @@ def storehouse(p):
     sprig(p, 4, 40)
 
 
+def lodge_yard(p):
+    shadow(p, 3, 45)
+    plinth(p, 4, 42, 39, 6)
+    p.box(26, 24, 39, 37, 'woodDark')
+    p.box(28, 26, 37, 36, 'deep')
+    p.material([(22, 22), (29, 16), (43, 19), (46, 25), (25, 26)], COPPER)
+    timber(p, (26, 26), (26, 38))
+    timber(p, (41, 25), (41, 38))
+    p.line([(29, 30), (38, 30)], 'woodLight')
+    p.line([(29, 34), (39, 34)], 'woodGold')
+    logs(p, 27, 38)
+    timber(p, (6, 36), (9, 23))
+    timber(p, (10, 24), (21, 22))
+    p.line([(16, 22), (16, 29)], 'woodGold')
+    p.box(8, 36, 19, 39, 'bark')
+    p.line([(8, 36), (19, 36)], 'woodGold')
+    p.line([(9, 37), (17, 37)], 'woodLight')
+    sprig(p, 5, 39, 'blush')
+
+
+def storehouse_covered(p):
+    shadow(p, 2, 46)
+    plinth(p, 3, 42, 40, 7)
+    p.box(7, 24, 41, 38, 'woodDark')
+    p.box(9, 26, 38, 37, 'deep')
+    p.material([(3, 22), (10, 14), (34, 12), (45, 18), (43, 24), (8, 27)], SLATE)
+    p.line([(6, 23), (34, 19), (43, 21)], 'slateLight')
+    p.line([(8, 26), (43, 24)], 'woodGold')
+    timber(p, (8, 27), (8, 40))
+    timber(p, (41, 24), (41, 38))
+    p.box(24, 23, 29, 26, 'bark')
+    p.line([(25, 24), (28, 24)], 'woodGold')
+    crate(p, 10, 34, 8, 5)
+    crate(p, 33, 32, 6, 7)
+    p.line([(16, 40), (32, 40)], 'woodLight')
+    sprig(p, 4, 39)
+
+
+def water_tower_open(p):
+    shadow(p, 4, 45)
+    plinth(p, 6, 41, 40, 5)
+    timber(p, (13, 17), (8, 39))
+    timber(p, (31, 20), (37, 39))
+    timber(p, (12, 36), (32, 21))
+    timber(p, (13, 22), (32, 37))
+    p.poly([(8, 11), (14, 7), (33, 8), (38, 12), (36, 22),
+            (30, 25), (13, 24), (9, 21)], 'woodDark', 'ink')
+    p.poly([(10, 12), (17, 9), (30, 9), (36, 12), (30, 15),
+            (16, 15)], 'tealDark', 'woodGold')
+    p.line([(16, 12), (23, 11), (31, 12), (27, 13)], 'cyan')
+    for x in (13, 17, 21, 25, 31, 35):
+        p.line([(x, 16), (x, 21)], 'woodLight')
+    p.line([(10, 21), (16, 23), (31, 23), (36, 20)], 'slateDark', 2)
+    p.box(26, 15, 30, 20, 'bark')
+    p.line([(28, 16), (28, 19)], 'cyan')
+    p.line([(29, 25), (29, 30), (35, 30), (35, 33)], 'bark', 3)
+    p.line([(29, 25), (29, 29), (35, 29), (35, 31)], 'wheatLight')
+    p.line([(31, 28), (33, 28)], 'brickLight')
+    p.box(32, 37, 38, 39, 'tealDark')
+    p.line([(32, 37), (38, 37)], 'cyan')
+    sprig(p, 6, 40, 'ivory')
+
+
 def workshop(p):
     shadow(p, 2, 46)
     plinth(p, 4, 43, 39, 6)
@@ -687,6 +750,22 @@ ART = [
          access=(24, 44), door=None, footprint=(7, 34, 35, 8), cover=(17, 16, 15, 20),
          jobs={'honor': (24, 44), 'assemble': (24, 44)}, attachments={'inlay': (25, 24)},
          sockets={'roof': [(25, 14)], 'support': [(18, 26), (31, 28)], 'beam': [(24, 33)]}),
+    dict(id='lodge-yard', buildingId='lodge', label='Open cutting yard', draw=lodge_yard,
+         construction=(5, 41, 40, 5, (24, 37, 25), (31, 17), 'shop'),
+         access=(30, 44), door=None, footprint=(4, 35, 38, 8), cover=(22, 17, 23, 10),
+         jobs={'cut': (14, 44), 'timber': (34, 44)}, attachments={'cuttingBlock': (14, 36)},
+         sockets={'roof': [(31, 17)], 'support': [(25, 29), (41, 29)], 'beam': [(33, 27)]}),
+    dict(id='storehouse-covered', buildingId='storehouse', label='Covered loading bay', draw=storehouse_covered,
+         construction=(4, 40, 38, 6, (9, 37, 26), (33, 15), 'shop'),
+         access=(25, 45), door=(25, 40), footprint=(3, 34, 39, 9), cover=(6, 15, 37, 13),
+         jobs={'load': (24, 45)}, attachments={'hoistPulley': (26, 22)},
+         sockets={'roof': [(33, 15)], 'support': [(8, 31), (41, 31)], 'beam': [(25, 25), (25, 27)]}),
+    dict(id='water-tower-open', buildingId='water-tower', label='Open rain tower', draw=water_tower_open,
+         construction=(6, 41, 40, 5, (11, 32, 24), None, 'tower'),
+         access=(33, 45), door=None, footprint=(6, 35, 35, 9), cover=(8, 8, 30, 15),
+         jobs={'drink': (33, 45), 'fill': (33, 45), 'survey': (23, 45)},
+         attachments={'tapOutlet': (35, 33), 'gauge': (28, 17), 'dripBasin': (35, 37)},
+         sockets={'support': [(11, 32), (32, 32)], 'ring': [(25, 21)], 'beam': [(22, 29)]}),
 ]
 
 
@@ -748,7 +827,8 @@ def frame_image(atlas, rect):
 
 def make_contact_sheet(atlas, sprites):
     paper = PALETTE['paper']
-    canvas = Image.new('RGBA', (1140, 790), paper)
+    rows = (len(sprites) + 3) // 4
+    canvas = Image.new('RGBA', (1140, 163 + rows * 209), paper)
     draw = ImageDraw.Draw(canvas)
     fonts = ROOT / 'assets/fonts'
     title = ImageFont.truetype(fonts / 'PlusJakartaSans.ttf', 38)

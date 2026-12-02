@@ -24,9 +24,9 @@ Every row of the inventory has an authored foundation, frame and completed appea
 | Practice site | Low fitting rail with sample timber | An apprentice takes a turn at the rail. |
 | Memorial | A monument with a separate approach | A resident can visit the keepsake after the dedication. |
 
-The core sheet uses eleven distinct finished silhouettes on a 48 × 48 native-pixel grid. The accompanying manifest locates each stage, door or entrance, footprint, foreground cover, job and construction socket. The art source is available to adjust a roof or doorway and rebuild the atlas. [Core sprite sheet](../assets/colony/buildings/core.png) · [Core manifest](../assets/colony/buildings/buildings.json) · [Native drawing source](../tools/art/draw_core_buildings.py)
+The core sheet uses fourteen distinct finished silhouettes on a 48 × 48 native-pixel grid. The accompanying manifest locates each stage, door or entrance, footprint, foreground cover, job and construction socket. The art source is available to adjust a roof or doorway and rebuild the atlas. [Core sprite sheet](../assets/colony/buildings/core.png) · [Core manifest](../assets/colony/buildings/buildings.json) · [Native drawing source](../tools/art/draw_core_buildings.py)
 
-The first pack supplies one base silhouette per public building. During C2, add a second structural treatment for the lodge, storehouse and tower. Use a covered side rack versus an open cutting yard, a covered loading bay versus an open hoist, and a roofed versus an exposed tank. Make each variant readable in silhouette beside its base. Give changed doors and stations their own anchors. Capture two seeds at the same progression so a reviewer can see the differences with color disabled.
+The core sheet includes an open cutting yard, a covered loading bay and an open rain tower. Each has its own construction frames and work anchors to align the saw, hoist or tap. Capture two seeds at the same progression so a reviewer can see the differences with color disabled.
 
 ## Town and civilization landmarks
 

@@ -84,6 +84,10 @@ class _Drive {
 
   void route(String id, {bool buildFirst = false}) {
     while (run.board.id != 'arrows') {
+      if (run.board.id == 'growth-9') {
+        expect(run.skipShatterAnimation(), isTrue);
+        expect(run.sortRemainingShatter(), isTrue);
+      }
       expect(run.advance(), isTrue, reason: run.board.id);
       solve();
     }
@@ -548,6 +552,10 @@ void main() {
     _opening(run);
     final drive = _Drive(run);
     while (drive.run.board.id != 'thermometer') {
+      if (drive.run.board.id == 'growth-9') {
+        expect(drive.run.skipShatterAnimation(), isTrue);
+        expect(drive.run.sortRemainingShatter(), isTrue);
+      }
       expect(drive.run.advance(), isTrue);
       drive.solve();
     }

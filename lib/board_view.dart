@@ -9,16 +9,19 @@ import 'hum.dart';
 
 /// A digit selects a placement; a source cell identifies a slide.
 class BoardDrag {
-  const BoardDrag.digit(this.value, {this.token, this.offerId}) : source = null;
+  const BoardDrag.digit(this.value, {this.token, this.offerId, this.fragmentId})
+    : source = null;
   const BoardDrag.slide(this.source)
     : value = null,
       token = null,
-      offerId = null;
+      offerId = null,
+      fragmentId = null;
 
   final int? value;
   final int? source;
   final int? token;
   final String? offerId;
+  final String? fragmentId;
 }
 
 class BoardMark {

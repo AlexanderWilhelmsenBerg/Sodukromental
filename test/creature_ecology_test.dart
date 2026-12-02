@@ -117,11 +117,15 @@ void main() {
     final a = CreatureBond.initial(first, second);
     final b = CreatureBond.initial(second, first);
     expect(a.score, b.score);
-    a.score = -2;
-    expect(a.recordDispute(1000), isTrue);
-    expect(a.recordDispute(60999), isFalse);
-    expect(a.recordDispute(61000), isTrue);
-    expect(CreatureBond.fromJson(a.toJson()).toJson(), a.toJson());
+    final rivals = CreatureBond(
+      firstId: first.id,
+      secondId: second.id,
+      score: -2,
+    );
+    expect(rivals.recordDispute(1000), isTrue);
+    expect(rivals.recordDispute(60999), isFalse);
+    expect(rivals.recordDispute(61000), isTrue);
+    expect(CreatureBond.fromJson(rivals.toJson()).toJson(), rivals.toJson());
   });
 
   testWidgets('guided creator changes lineage, habitat and response', (

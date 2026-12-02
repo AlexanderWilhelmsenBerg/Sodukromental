@@ -233,6 +233,7 @@ class LibraryEntry {
     this.completeRules = false,
     this.content,
     this.alternativeContent = const [],
+    this.editionLabels = const {},
     this.discoveryVersion = 0,
     this.diagram,
     this.revision = '',
@@ -259,6 +260,7 @@ class LibraryEntry {
   final bool completeRules;
   final String? content;
   final List<String> alternativeContent;
+  final Map<String, String> editionLabels;
   final int discoveryVersion;
   final String? diagram;
   final String revision;
@@ -301,6 +303,7 @@ class LibraryEntry {
     'completeRules': completeRules,
     'content': content,
     'alternativeContent': alternativeContent,
+    if (editionLabels.isNotEmpty) 'editionLabels': editionLabels,
     'discoveryVersion': discoveryVersion,
     'diagram': diagram,
     'revision': revision,
@@ -329,6 +332,8 @@ class LibraryEntry {
     content: json['content'] as String?,
     alternativeContent: (json['alternativeContent'] as List? ?? const [])
         .cast<String>(),
+    editionLabels: (json['editionLabels'] as Map? ?? const {})
+        .cast<String, String>(),
     discoveryVersion: json['discoveryVersion'] as int? ?? 0,
     diagram: json['diagram'] as String?,
     revision: json['revision'] as String? ?? '',

@@ -189,6 +189,8 @@ class LibraryPlayerController extends ChangeNotifier {
 
   void setMode(LibraryInputMode value) {
     mode = value;
+    if (value == LibraryInputMode.letter) alphabetic = true;
+    if (value == LibraryInputMode.value) alphabetic = false;
     notifyListeners();
   }
 
@@ -199,6 +201,11 @@ class LibraryPlayerController extends ChangeNotifier {
 
   void toggleAlphabet() {
     alphabetic = !alphabetic;
+    if (alphabetic && mode == LibraryInputMode.value) {
+      mode = LibraryInputMode.letter;
+    } else if (!alphabetic && mode == LibraryInputMode.letter) {
+      mode = LibraryInputMode.value;
+    }
     notifyListeners();
   }
 
@@ -209,9 +216,11 @@ class LibraryPlayerController extends ChangeNotifier {
 
   void apply(String raw) {
     if (selection.isEmpty || replaying || paused) return;
-    final symbol = mode == LibraryInputMode.color
-        ? raw.toLowerCase()
-        : (upperCase ? raw.toUpperCase() : raw.toLowerCase());
+    final symbol = switch (mode) {
+      LibraryInputMode.value when definition.symbols.contains(raw) => raw,
+      LibraryInputMode.color => raw.toLowerCase(),
+      _ => upperCase ? raw.toUpperCase() : raw.toLowerCase(),
+    };
     final cells = selection.where(editable).toSet();
     if (cells.isEmpty) return;
     final old = position;
@@ -221,9 +230,7 @@ class LibraryPlayerController extends ChangeNotifier {
     final letters = _copyMap(old.letterNotes), colors = _copyMap(old.colors);
     switch (mode) {
       case LibraryInputMode.value:
-        if (!definition.symbols.contains(symbol) &&
-            !(alphabetic && RegExp(r'^[A-Za-z]$').hasMatch(symbol)))
-          return;
+        if (!definition.symbols.contains(symbol)) return;
         for (final cell in cells) values[cell] = symbol;
       case LibraryInputMode.corner:
         _toggleAcross(corners, cells, symbol);

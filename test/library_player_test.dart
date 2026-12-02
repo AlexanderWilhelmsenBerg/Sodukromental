@@ -381,4 +381,62 @@ void main() {
       isTrue,
     );
   });
+
+  testWidgets('320 dp large text keeps the board first and tools usable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final store = await LibraryStore.open(
+      executor: NativeDatabase.memory(),
+      records: const [],
+      includeAuthored: false,
+    );
+    addTearDown(store.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LibraryPlayer(store: store, puzzle: _fogPuzzle()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final board = find.byKey(const ValueKey('library-board-surface'));
+    final deck = find.byKey(const ValueKey('library-play-deck'));
+    final grid = find.byKey(const ValueKey('library-numeric-keypad'));
+    expect(
+      tester.getBottomLeft(board).dy,
+      lessThan(tester.getTopLeft(deck).dy),
+    );
+    expect(tester.getTopLeft(deck).dy, tester.getTopLeft(grid).dy);
+    expect(
+      tester.getTopLeft(find.byTooltip('Undo')).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(grid).dy),
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const ValueKey('cell-1')));
+    final digit = find.byKey(const ValueKey('library-key-3'));
+    await tester.ensureVisible(digit);
+    await tester.tap(digit);
+    await tester.pump(const Duration(milliseconds: 300));
+    final abc = find.text('ABC');
+    await tester.ensureVisible(abc);
+    await tester.pumpAndSettle();
+    await tester.tap(abc);
+    await tester.pumpAndSettle();
+    final letter = find.byKey(const ValueKey('library-key-A'));
+    await tester.ensureVisible(letter);
+    await tester.pumpAndSettle();
+    await tester.tap(letter);
+    await tester.pump(const Duration(milliseconds: 300));
+    final attempt = store.getSave(_entry.id, _entry.revision)!;
+    expect(attempt.history.last.values[1], '3');
+    expect(attempt.history.last.letterNotes[1], {'A'});
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

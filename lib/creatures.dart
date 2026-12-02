@@ -847,13 +847,7 @@ class Creature {
       isAmoeba: amoeba,
       personality: Personality.values[draw(5, Personality.values.length)],
       recipe: recipe,
-      disposition: CreatureDisposition(
-        sociability: draw(11, 101),
-        curiosity: draw(12, 101),
-        tidiness: draw(13, 101),
-        patience: draw(14, 101),
-        boldness: draw(15, 101),
-      ),
+      disposition: CreatureDisposition.generated(seed),
       appearance: CreatureAppearance(
         palette: _palettes[draw(1, _palettes.length)],
         marking: const ['dots', 'stripe', 'diamond', 'freckles'][draw(2, 4)],

@@ -69,6 +69,10 @@ class _Journey {
   void sharedPath() {
     solve();
     while (run.board.id != 'arrows') {
+      if (run.board.id == 'growth-9') {
+        expect(run.skipShatterAnimation(), isTrue);
+        expect(run.sortRemainingShatter(), isTrue);
+      }
       final previous = run.board.id;
       expect(run.advance(), isTrue, reason: 'advance from $previous');
       solve();

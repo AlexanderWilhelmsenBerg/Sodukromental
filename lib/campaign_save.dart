@@ -5,6 +5,7 @@ const _saveVersion = 3;
 Map<String, dynamic> _saveCampaign(Campaign campaign) => {
   'version': _saveVersion,
   'weather': campaign.weather._save(),
+  'needs': campaign._needs._save(),
   'seed': campaign.seed,
   'run': campaign._runNumber,
   'serial': campaign._serial,
@@ -35,10 +36,12 @@ Map<String, dynamic> _saveCampaign(Campaign campaign) => {
   'hatches': Map.of(campaign._hatchIds),
   'companion': campaign._companion?.toJson(),
   'companionChoice': campaign._companionChoice,
+  'residentPolicy': campaign._residentPolicy.save(),
   'bonds': [for (final bond in campaign._bonds.values) bond.toJson()],
   'social': {
     'activeMs': campaign._socialActiveMs,
     'lastOpportunityAt': campaign._lastSocialOpportunityAt,
+    'nextByResident': Map.of(campaign._nextSocialAt),
     'handoffJobs': campaign._socialHandoffJobs.toList(),
     'moments': [for (final moment in campaign._socialMoments) moment.toJson()],
   },
@@ -180,6 +183,13 @@ Map<String, dynamic> _shatterJson(ShatterLedger ledger) => {
   'totalSeams': ledger.totalSeams,
   'openedSeams': ledger.openedSeams,
   'assembled': ledger.assembled,
+  'openedRenban': ledger.openedRenban,
+  if (ledger.pendingWorkerId != null) 'pendingWorker': ledger.pendingWorkerId,
+  'strikeWorkers': {
+    for (final entry in ledger.strikeWorkers.entries)
+      '${entry.key}': entry.value,
+  },
+  'sorted': ledger._sorted.toList(),
   'fragments': [
     for (final fragment in ledger.fragments.values)
       {
@@ -225,6 +235,7 @@ Map<String, dynamic> _progressJson(_Progress state) => {
       },
   ],
   'tokens': state.tokens.toList(),
+  'openingCueSeen': state.openingCueSeen,
   'queue': state.queue.map(_requestJson).toList(),
   'jobs': state.jobs.map(_jobJson).toList(),
   'offers': [
@@ -398,7 +409,11 @@ Campaign _restoreCampaign(Map<String, dynamic> json) {
   campaign._rewards.addAll(_list<String>(json['rewards']));
   campaign._creatures.addAll(_maps(json['creatures']).map(Creature.fromJson));
   for (final saved in _maps(json['bonds'])) {
-    final bond = CreatureBond.fromJson(saved);
+    final bond = CreatureBond.fromJson(
+      saved,
+      first: campaign._worker(saved['firstId'] as String),
+      second: campaign._worker(saved['secondId'] as String),
+    );
     if (campaign._worker(bond.firstId) != null &&
         campaign._worker(bond.secondId) != null) {
       campaign._bonds[campaign._bondKey(bond.firstId, bond.secondId)] = bond;
@@ -408,6 +423,7 @@ Campaign _restoreCampaign(Map<String, dynamic> json) {
   campaign
     .._socialActiveMs = social['activeMs'] as int? ?? 0
     .._lastSocialOpportunityAt = social['lastOpportunityAt'] as int? ?? -8000
+    .._nextSocialAt.addAll(_map(social['nextByResident']).cast<String, int>())
     .._socialHandoffJobs.addAll(_list<String>(social['handoffJobs']));
   for (final saved in _maps(social['moments'])) {
     final moment = SocialMoment.fromJson(saved);
@@ -422,6 +438,7 @@ Campaign _restoreCampaign(Map<String, dynamic> json) {
     final creature = Creature.fromJson(saved);
     campaign._companion = campaign._worker(creature.id) ?? creature;
   }
+  campaign._restoreNeuralPolicy(json['residentPolicy']);
   for (final item in _maps(json['producers'])) {
     final digit = item['digit'] as int;
     campaign._producerMap[digit] = DigitProducer(
@@ -493,9 +510,27 @@ Campaign _restoreCampaign(Map<String, dynamic> json) {
       totalSeams: saved['totalSeams'] as int,
       openedSeams: saved['openedSeams'] as int? ?? 0,
       assembled: saved['assembled'] == true,
+      openedRenban:
+          saved['openedRenban'] as bool? ??
+          (campaign.board.id == 'renban' ||
+              campaign._cleared.contains('renban') ||
+              campaign._progress['renban']?.pausedAt != null),
       fragments: fragments,
+      pendingWorkerId: saved['pendingWorker'] as String?,
+      strikeWorkers: {
+        for (final entry in _map(saved['strikeWorkers']).entries)
+          if (int.tryParse(entry.key) case final int seam)
+            if (entry.value case final String workerId) seam: workerId,
+      },
+      sorted: saved['sorted'] == null
+          ? fragments.values
+                .where((item) => item.state == ShatterFragmentState.stock)
+                .map((item) => item.tileId)
+                .toSet()
+          : _list<String>(saved['sorted']).toSet(),
     );
   }
+  campaign._releaseOpenedFragments();
   final population = _map(json['population']);
   campaign
     .._populationSequence = population['sequence'] as int? ?? 0
@@ -649,6 +684,14 @@ Campaign _restoreCampaign(Map<String, dynamic> json) {
     }
   }
   campaign.weather._restore(_map(json['weather']));
+  if (campaign._built.containsKey('water-tower') &&
+      !campaign.weather._towerEnabled) {
+    campaign.weather._builtTower();
+  }
+  campaign._needs._restore(
+    _map(json['needs']),
+    campaign._creatures.map((creature) => creature.id),
+  );
   return campaign;
 }
 
@@ -669,6 +712,7 @@ _Progress _progressFrom(BoardSpec board, Map<String, dynamic> json) {
     ..stashDigit = json['stashDigit'] as int?
     ..stashTile = _savedStash(board, json)
     ..openingRequested = json['openingRequested'] == true
+    ..openingCueSeen = json['openingCueSeen'] == true
     ..cleared = json['cleared'] == true
     ..fragmentEarned = json['fragmentEarned'] == true
     ..idleOfferAfter = json['idleOfferAfter'] as int?

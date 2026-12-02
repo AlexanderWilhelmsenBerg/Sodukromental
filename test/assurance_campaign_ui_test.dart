@@ -43,17 +43,16 @@ void main() {
       expect(run.anchors, {0, 6, 13});
       expect(run.cells, isNot(contains(4)));
       for (var index = 0; index < 3; index++) {
-        expect(token(index), findsOneWidget);
+        expect(token(index), findsNothing);
       }
+      expect(find.text('Where are the numbers?'), findsNothing);
       final startingCells = run.cells;
       await tap(cell(0));
       await tap(cell(1));
       expect(run.cells, startingCells);
-      await tap(token(0));
       await tap(cell(3));
       expect(run.dna, 0);
       expect(run.usedTutorialTokens, isEmpty);
-      await tap(token(0));
 
       for (final (from, to) in [(5, 1), (9, 5), (10, 9), (5, 4)]) {
         await tap(cell(from));
@@ -61,6 +60,7 @@ void main() {
       }
       expect(run.tutorialReady, isTrue);
       expect(run.cells, [1, 2, 3, 0, 3, 0, 1, 2, 2, 1, 0, 3, 0, 3, 2, 1]);
+      expect(find.text('Where are the numbers?'), findsOneWidget);
 
       final start = tester.getCenter(token(0));
       final end = tester.getCenter(cell(3));

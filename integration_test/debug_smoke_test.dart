@@ -55,10 +55,16 @@ void main() {
       }
 
       await waitFor(cell(5));
+      expect(find.text('Where are the numbers?'), findsNothing);
       for (final (from, to) in [(5, 1), (9, 5), (10, 9), (5, 4)]) {
         await tap(cell(from));
         await tap(cell(to));
       }
+      await waitFor(find.text('Where are the numbers?'));
+      expect(
+        tester.getTopLeft(cell(0)).dy,
+        lessThan(tester.getTopLeft(find.text('Where are the numbers?')).dy),
+      );
       for (final (token, index) in [(0, 3), (1, 5), (2, 10)]) {
         await tap(find.byKey(ValueKey('tutorial-token-$token')));
         await tap(cell(index));
@@ -89,6 +95,13 @@ void main() {
       await tester.ensureVisible(resultTitle);
       await tap(resultTitle.hitTestable());
       await tap(find.text('Play puzzle'));
+      await waitFor(cell(0));
+      final libraryKey = find.byKey(const ValueKey('library-key-1'));
+      await waitFor(libraryKey);
+      expect(
+        tester.getBottomLeft(cell(0)).dy,
+        lessThan(tester.getTopLeft(libraryKey.first).dy),
+      );
       await tap(cell(4));
       await tap(
         find.byWidgetPredicate(
@@ -141,18 +154,19 @@ void main() {
       await tap(find.text('Colony jobs'));
       await tap(find.text('Design a creature'));
       await waitFor(find.text('Choose a lineage'));
-      await tap(find.widgetWithText(ChoiceChip, 'Mammalian'));
-      await tap(find.text('Shelter what you find'));
-      await revealBelowFold(find.text('A digit gets loose'));
-      if (find.text('Catch both').evaluate().isEmpty) {
-        await tap(find.text('A digit gets loose'));
+      await tap(find.text('Mammalian'));
+      await revealBelowFold(find.text('Shelter what you find'));
+      final catchBoth = find.text('Catch both');
+      await revealBelowFold(catchBoth.last);
+      await tap(catchBoth.last);
+      for (var question = 0; question < 3; question++) {
+        final defer = find.text('Leave this lesson open');
+        await revealBelowFold(defer);
+        await tap(defer);
       }
-      await revealBelowFold(find.text('Catch both'));
-      await tap(find.text('Catch both'));
-      await revealBelowFold(find.text('Review hatch'));
-      await tap(find.text('Review hatch'));
-      await revealBelowFold(find.text('Hatch'));
-      await tap(find.text('Hatch'));
+      final hatch = find.textContaining('Hatch ·');
+      await revealBelowFold(hatch);
+      await tap(hatch);
       final talk = find.text('Talk to creature');
       await revealBelowFold(talk);
       await waitFor(talk);

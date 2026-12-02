@@ -13,6 +13,7 @@ import 'library_diagram_sheet.dart';
 import 'library_event_log_view.dart';
 import 'library_models.dart';
 import 'library_player.dart';
+import 'library_scrape_view.dart';
 import 'library_store.dart';
 
 export 'library_models.dart';
@@ -199,6 +200,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 ),
                                 onPressed: _openFilters,
                               ),
+                              ActionChip(
+                                avatar: const Icon(Icons.fact_check_outlined),
+                                label: const Text('Scrape results'),
+                                onPressed: () =>
+                                    Navigator.of(context).push<void>(
+                                      MaterialPageRoute(
+                                        builder: (_) => LibraryScrapeView(
+                                          store: store,
+                                          openPuzzle: (context, id) =>
+                                              _showDetails(
+                                                context,
+                                                id,
+                                                discover: false,
+                                              ),
+                                        ),
+                                      ),
+                                    ),
+                              ),
                               PopupMenuButton<LibrarySort>(
                                 tooltip: 'Sort by',
                                 initialValue: _sort,
@@ -324,18 +343,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       if (!entry.authored) _toggle(entry.id);
                                       return;
                                     }
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => _LibraryDetails(
-                                          id: entry.id,
-                                          store: store,
-                                          canColonyPlay: widget.canColonyPlay,
-                                          onColonyPlay: widget.onColonyPlay,
-                                          torchbearer: widget.torchbearer,
-                                          reduceMotion: widget.reduceMotion,
-                                        ),
-                                      ),
-                                    );
+                                    _showDetails(context, entry.id);
                                   },
                                 );
                               },
@@ -347,6 +355,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
             );
           },
         );
+
+  void _showDetails(BuildContext context, String id, {bool discover = true}) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => _LibraryDetails(
+          id: id,
+          store: widget.store,
+          canColonyPlay: widget.canColonyPlay,
+          onColonyPlay: widget.onColonyPlay,
+          torchbearer: widget.torchbearer,
+          reduceMotion: widget.reduceMotion,
+          discover: discover,
+        ),
+      ),
+    );
+  }
 
   void _toggle(String id) => setState(() {
     if (!_selection.add(id)) _selection.remove(id);
@@ -665,6 +689,7 @@ class _LibraryDetails extends StatefulWidget {
     this.onColonyPlay,
     this.torchbearer,
     this.reduceMotion = false,
+    this.discover = true,
   });
   final String id;
   final LibraryStore store;
@@ -672,6 +697,7 @@ class _LibraryDetails extends StatefulWidget {
   final void Function(BoardSpec)? onColonyPlay;
   final ValueListenable<Creature?>? torchbearer;
   final bool reduceMotion;
+  final bool discover;
 
   @override
   State<_LibraryDetails> createState() => _LibraryDetailsState();
@@ -682,7 +708,7 @@ class _LibraryDetailsState extends State<_LibraryDetails> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    unawaited(_refresh());
+    if (widget.discover) unawaited(_refresh());
   }
 
   Future<void> _refresh() async {
@@ -694,12 +720,69 @@ class _LibraryDetailsState extends State<_LibraryDetails> {
     }
   }
 
+  Future<void> _chooseEdition(List<LibraryDownload> editions) async {
+    final selected = await showModalBottomSheet<LibraryDownload>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: FractionallySizedBox(
+          heightFactor: .70,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(
+                'Choose an edition',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const Text(
+                'The setter linked more than one playable edition. Each keeps its own solve.',
+              ),
+              for (final edition in editions)
+                ListTile(
+                  leading: const Icon(Icons.grid_on),
+                  title: Text(
+                    edition.provenance['sourceEditionLabel'] as String,
+                  ),
+                  subtitle: Text(
+                    [
+                      if (edition.nativeDefinition case final board?)
+                        '${board.width} × ${board.height}',
+                      if (widget.store.getSave(
+                            widget.id,
+                            edition.entry.revision,
+                          ) !=
+                          null)
+                        'Saved solve',
+                      if (widget.store.download(widget.id)?.entry.revision ==
+                          edition.entry.revision)
+                        'Current edition',
+                    ].join(' · '),
+                  ),
+                  onTap: () => Navigator.pop(context, edition),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await widget.store.selectEdition(
+      widget.id,
+      selected.provenance['fingerprint'] as String,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
     builder: (context, _) {
       final fresh = widget.store.entry(widget.id)!;
       final saved = widget.store.download(widget.id);
+      final editions = widget.store.editionChoices(widget.id);
+      final newer =
+          saved != null && !widget.store.matchesSourceEdition(saved, fresh);
+
       final entry = saved?.entry ?? fresh;
       final board = saved?.board;
       final native = saved?.nativeDefinition;
@@ -801,9 +884,16 @@ class _LibraryDetailsState extends State<_LibraryDetails> {
                         widget.onColonyPlay?.call(board);
                       },
                     ),
+                  if (editions.length > 1)
+                    OutlinedButton.icon(
+                      onPressed: () => unawaited(_chooseEdition(editions)),
+                      icon: const Icon(Icons.layers_outlined),
+                      label: const Text('Choose an edition'),
+                    ),
                   if (!entry.authored &&
+                      (editions.isEmpty || newer) &&
                       (saved?.availability != LibraryAvailability.play ||
-                          entry.revision != fresh.revision))
+                          newer))
                     FilledButton.tonalIcon(
                       icon: const Icon(Icons.download),
                       label: Text(
@@ -814,7 +904,7 @@ class _LibraryDetailsState extends State<_LibraryDetails> {
                                   : _jobLabel(job))
                             : saved == null
                             ? 'Save offline'
-                            : entry.revision != fresh.revision
+                            : newer
                             ? 'Download newer revision'
                             : 'Check for playable puzzle',
                       ),

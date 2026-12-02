@@ -78,21 +78,32 @@ class ShatterLedger {
     required this.totalSeams,
     this.openedSeams = 0,
     this.assembled = false,
+    this.openedRenban = false,
+    this.pendingWorkerId,
     Map<String, ShatterFragment> fragments = const {},
-  }) : fragments = Map.of(fragments);
+    Map<int, String> strikeWorkers = const {},
+    Set<String> sorted = const {},
+  }) : fragments = Map.of(fragments),
+       _strikeWorkers = Map.of(strikeWorkers),
+       _sorted = Set.of(sorted);
   final String id;
   final String sourceBoardId;
   final String destinationBoardId;
   final int totalSeams;
   int openedSeams;
   bool assembled;
+  bool openedRenban;
+  String? pendingWorkerId;
   final Map<String, ShatterFragment> fragments;
+  final Map<int, String> _strikeWorkers;
+  final Set<String> _sorted;
+  Map<int, String> get strikeWorkers => Map.unmodifiable(_strikeWorkers);
   int get remainingSeams => math.max(0, totalSeams - openedSeams);
   int get unsortedCount => fragments.values
       .where((f) => f.state == ShatterFragmentState.unsorted)
       .length;
   bool get canStrike => remainingSeams > 0;
-  bool get canSort => assembled && unsortedCount > 0;
+  bool get canSort => unsortedCount > 0;
 }
 
 class FogStaffing {
@@ -508,9 +519,9 @@ extension CampaignDomain on Campaign {
       return false;
     final stock = _current.stock[digit];
     if (stock == null || stock.isEmpty) return false;
-    final index = tileId == null
-        ? 0
-        : stock.indexWhere((tile) => tile.id == tileId);
+    final index = stock.indexWhere(
+      (tile) => _isSortedTile(tile) && (tileId == null || tile.id == tileId),
+    );
     if (index < 0) return false;
     final tile = stock.removeAt(index);
     _padReservationTiles.add(tile.id);
@@ -690,19 +701,87 @@ extension CampaignDomain on Campaign {
     return changed;
   }
 
+  /// Start at the lower-right edge and sweep across twelve seam groups.
+  static int shatterSeamForCell(int cell) =>
+      11 - ((cell ~/ 9 * 4 ~/ 9) * 3 + cell % 9 ~/ 3);
+
+  Set<int> get detachedShatterCells {
+    final ledger = _shatter;
+    if (!showShatterScene || ledger == null) return const {};
+    return {
+      for (final index in board.indices)
+        if (shatterSeamForCell(index) < ledger.openedSeams) index,
+    };
+  }
+
+  int? shatterSourceCell(String tileId) => _progress['growth-9']?.tiles.entries
+      .where((entry) => entry.value.id == tileId)
+      .firstOrNull
+      ?.key;
+
+  Creature? get nextShatterWorker {
+    final ledger = _shatter;
+    if (ledger == null || !ledger.canStrike) return null;
+    final pending = ledger.pendingWorkerId;
+    if (pending != null) {
+      final resident = _workingCreatures
+          .where((worker) => worker.id == pending)
+          .firstOrNull;
+      if (resident != null) {
+        return jobs.any((job) => job.workerId == pending) ? null : resident;
+      }
+    }
+    return _workerForShatterSeam(ledger.openedSeams, requireFree: true);
+  }
+
+  Creature? prepareShatterStrike() {
+    if (!showShatterScene) return null;
+    final worker = nextShatterWorker;
+    if (worker == null) return null;
+    if (_shatter!.pendingWorkerId != worker.id) {
+      _shatter!.pendingWorkerId = worker.id;
+      _changed();
+    }
+    return worker;
+  }
+
+  Creature? _workerForShatterSeam(int seam, {required bool requireFree}) {
+    final crew = [
+      ..._workingCreatures.where((worker) => worker.isAmoeba),
+      ..._workingCreatures.where((worker) => !worker.isAmoeba),
+    ];
+    if (crew.isEmpty) return null;
+    final preferred = crew[seam % crew.length];
+    if (!requireFree) return preferred;
+    final occupied = jobs.map((job) => job.workerId).toSet();
+    if (!occupied.contains(preferred.id)) return preferred;
+    if (seam == 0 || charter == Charter.oneHelper) return null;
+    return crew.where((worker) => !occupied.contains(worker.id)).firstOrNull;
+  }
+
+  bool get showShatterScene =>
+      board.id == 'growth-9' && _shatter != null && !_shatter!.openedRenban;
+
+  bool get needsShatter => _shatter != null
+      ? !_shatter!.assembled
+      : !_progress.containsKey('renban') && !_cleared.contains('renban');
+
   bool beginShatter() {
     if (!_cleared.contains('growth-9')) return false;
     if (_shatter != null) return true;
+    if (!needsShatter) return false;
     final source = _progress['growth-9'];
-    if (source == null || !source.cleared) return false;
-    final fragments = <String, ShatterFragment>{};
-    for (final entry in source.tiles.entries) {
-      fragments[entry.value.id] = ShatterFragment(
-        entry.value.id,
-        source.cells[entry.key],
-        ShatterFragmentState.locked,
-      );
+    if (source == null || !source.cleared || source.tiles.length != 81) {
+      return false;
     }
+    final fragments = <String, ShatterFragment>{
+      for (final index in source.board.indices)
+        source.tiles[index]!.id: ShatterFragment(
+          source.tiles[index]!.id,
+          source.cells[index],
+          ShatterFragmentState.locked,
+        ),
+    };
     _shatter = ShatterLedger(
       id: '$runId:shatter:renban',
       sourceBoardId: 'growth-9',
@@ -714,17 +793,30 @@ extension CampaignDomain on Campaign {
     return true;
   }
 
-  bool strikeShatterSeam() {
+  bool strikeShatterSeam({String? workerId}) {
     if (!beginShatter() || !_shatter!.canStrike) return false;
-    _shatter!.openedSeams++;
-    if (_shatter!.remainingSeams == 0) _finishShatter();
+    final ledger = _shatter!;
+    final worker = nextShatterWorker;
+    if (workerId != null && worker?.id != workerId) return false;
+    if (worker != null) ledger._strikeWorkers[ledger.openedSeams] = worker.id;
+    ledger.pendingWorkerId = null;
+    ledger.openedSeams++;
+    _releaseOpenedFragments();
+    if (!ledger.canStrike) _finishShatter();
     _changed();
     return true;
   }
 
   bool breakRemaining() {
     if (!beginShatter() || !_shatter!.canStrike) return false;
-    _shatter!.openedSeams = _shatter!.totalSeams;
+    final ledger = _shatter!;
+    for (var seam = ledger.openedSeams; seam < ledger.totalSeams; seam++) {
+      final worker = _workerForShatterSeam(seam, requireFree: false);
+      if (worker != null) ledger._strikeWorkers[seam] = worker.id;
+    }
+    ledger.pendingWorkerId = null;
+    ledger.openedSeams = ledger.totalSeams;
+    _releaseOpenedFragments();
     _finishShatter();
     _changed();
     return true;
@@ -735,85 +827,115 @@ extension CampaignDomain on Campaign {
   bool retryShatter() {
     final ledger = _shatter;
     if (ledger == null || !ledger.assembled) return false;
-    final sorted = ledger.fragments.values
-        .where((fragment) => fragment.state == ShatterFragmentState.stock)
-        .map((fragment) => fragment.tileId)
-        .toSet();
-    _progress.remove('renban');
-    for (final fragment in ledger.fragments.values.toList()) {
-      ledger.fragments[fragment.tileId] = ShatterFragment(
-        fragment.tileId,
-        fragment.digit,
-        ShatterFragmentState.locked,
-      );
-    }
-    ledger.assembled = false;
+    ledger._sorted.addAll(
+      ledger.fragments.values
+          .where((fragment) => fragment.state == ShatterFragmentState.stock)
+          .map((fragment) => fragment.tileId),
+    );
+    final lastGravity = _progress.remove('renban')?.gravity;
     _directShatterPlacements.clear();
+    ledger.assembled = false;
     _finishShatter();
-    for (final id in sorted) {
-      final fragment = ledger.fragments[id];
-      if (fragment?.state == ShatterFragmentState.unsorted) {
-        ledger.fragments[id] = ShatterFragment(
-          id,
-          fragment!.digit,
-          ShatterFragmentState.stock,
-        );
-      }
-    }
     _current = _progress['renban']!;
+    if (lastGravity != null) _current.gravity = lastGravity;
     _restockNow();
     _dispatch();
     _changed();
     return true;
   }
 
-  void _finishShatter() {
+  ({Map<int, String> givens, Set<String> captures}) _shatterAllocation() {
     final ledger = _shatter!;
-    if (ledger.assembled) return;
-    final destination = _load('renban');
+    final destination = boardsById[ledger.destinationBoardId]!;
     final byDigit = <int, List<String>>{};
     for (final fragment in ledger.fragments.values) {
       byDigit.putIfAbsent(fragment.digit, () => []).add(fragment.tileId);
     }
-    destination.tiles.clear();
-    destination.stock.clear();
-    for (final index in destination.fixed) {
-      final digit = destination.cells[index];
-      final id = byDigit[digit]!.removeAt(0);
-      destination.tiles[index] = _Tile(id);
-      ledger.fragments[id] = ShatterFragment(
-        id,
-        digit,
-        ShatterFragmentState.placed,
-      );
-    }
-    for (var digit = 1; digit <= 9; digit++) {
-      for (var i = 0; i < (destination.board.eaten[digit] ?? 0); i++) {
-        final id = byDigit[digit]!.removeAt(0);
+    final givens = <int, String>{
+      for (final index in destination.indices)
+        if (destination.givens[index] != 0)
+          index: byDigit[destination.givens[index]]!.removeAt(0),
+    };
+    final captures = <String>{
+      for (final entry in destination.eaten.entries)
+        for (var i = 0; i < entry.value; i++) byDigit[entry.key]!.removeAt(0),
+    };
+    return (givens: givens, captures: captures);
+  }
+
+  void _releaseOpenedFragments() {
+    final ledger = _shatter;
+    final source = _progress['growth-9'];
+    if (ledger == null || ledger.assembled || source == null) return;
+    final allocation = _shatterAllocation();
+    final reserved = {...allocation.givens.values, ...allocation.captures};
+    for (final entry in source.tiles.entries) {
+      final id = entry.value.id;
+      final fragment = ledger.fragments[id];
+      if (fragment?.state == ShatterFragmentState.locked &&
+          !reserved.contains(id) &&
+          shatterSeamForCell(entry.key) < ledger.openedSeams) {
         ledger.fragments[id] = ShatterFragment(
           id,
-          digit,
-          ShatterFragmentState.captured,
-        );
-      }
-      destination.stock[digit] = [for (final id in byDigit[digit]!) _Tile(id)];
-      for (final id in byDigit[digit]!) {
-        ledger.fragments[id] = ShatterFragment(
-          id,
-          digit,
+          fragment!.digit,
           ShatterFragmentState.unsorted,
         );
+      }
+    }
+  }
+
+  void _recordDisplacedFragment(String id) {
+    final fragment = _shatter?.fragments[id];
+    if (fragment == null) return;
+    _shatter!.fragments[id] = ShatterFragment(
+      id,
+      fragment.digit,
+      ShatterFragmentState.stock,
+    );
+  }
+
+  void _finishShatter() {
+    final ledger = _shatter!;
+    if (ledger.assembled) return;
+    final destination = _load(ledger.destinationBoardId);
+    final allocation = _shatterAllocation();
+    final givenIds = allocation.givens.values.toSet();
+    destination
+      ..gravity =
+          _progress[ledger.sourceBoardId]?.gravity ?? GravityDirection.down
+      ..tiles.clear()
+      ..stock.clear();
+    for (final entry in allocation.givens.entries) {
+      destination.tiles[entry.key] = _Tile(entry.value);
+    }
+    for (final fragment in ledger.fragments.values.toList()) {
+      final id = fragment.tileId;
+      final digit = fragment.digit;
+      final state = givenIds.contains(id)
+          ? ShatterFragmentState.placed
+          : allocation.captures.contains(id)
+          ? ShatterFragmentState.captured
+          : ledger._sorted.contains(id)
+          ? ShatterFragmentState.stock
+          : ShatterFragmentState.unsorted;
+      ledger.fragments[id] = ShatterFragment(id, digit, state);
+      if (state == ShatterFragmentState.stock ||
+          state == ShatterFragmentState.unsorted) {
+        destination.stock.putIfAbsent(digit, () => []).add(_Tile(id));
       }
     }
     ledger.assembled = true;
   }
 
   bool sortShatterFragment(String tileId) {
-    final fragment = _shatter?.fragments[tileId];
-    if (_shatter?.assembled != true ||
-        fragment?.state != ShatterFragmentState.unsorted)
+    if (!showShatterScene && board.id != 'renban') return false;
+    final ledger = _shatter;
+    final fragment = ledger?.fragments[tileId];
+    if (ledger == null || fragment?.state != ShatterFragmentState.unsorted) {
       return false;
-    _shatter!.fragments[tileId] = ShatterFragment(
+    }
+    ledger._sorted.add(tileId);
+    ledger.fragments[tileId] = ShatterFragment(
       tileId,
       fragment!.digit,
       ShatterFragmentState.stock,
@@ -822,19 +944,25 @@ extension CampaignDomain on Campaign {
     return true;
   }
 
-  bool sortRemainingShatter() {
-    if (_shatter?.canSort != true) return false;
-    for (final fragment in _shatter!.fragments.values.toList()) {
-      if (fragment.state == ShatterFragmentState.unsorted) {
-        _shatter!.fragments[fragment.tileId] = ShatterFragment(
-          fragment.tileId,
-          fragment.digit,
-          ShatterFragmentState.stock,
-        );
-      }
+  bool sortRemainingShatter({String? except}) {
+    if (!showShatterScene && board.id != 'renban') return false;
+    final ledger = _shatter;
+    if (ledger == null || !ledger.canSort) return false;
+    var changed = false;
+    for (final fragment in ledger.fragments.values.toList()) {
+      if (fragment.state != ShatterFragmentState.unsorted ||
+          fragment.tileId == except)
+        continue;
+      ledger._sorted.add(fragment.tileId);
+      ledger.fragments[fragment.tileId] = ShatterFragment(
+        fragment.tileId,
+        fragment.digit,
+        ShatterFragmentState.stock,
+      );
+      changed = true;
     }
-    _changed();
-    return true;
+    if (changed) _changed();
+    return changed;
   }
 
   FogStaffing get fogStaffing {
@@ -934,6 +1062,7 @@ extension CampaignDomain on Campaign {
       ),
     )..name = 'Resident $_populationSequence';
     _creatures.add(resident);
+    _decisionPolicy(resident);
     _communalResidents.add(resident.id);
     _dispatch();
     _changed();

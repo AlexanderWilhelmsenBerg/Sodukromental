@@ -12,10 +12,10 @@ import 'board_view.dart';
 import 'campaign.dart';
 import 'campaign_ui.dart';
 import 'creature_view.dart';
-import 'creature_social_view.dart';
+import 'colony_world.dart';
+import 'shatter_scene.dart';
 import 'creatures.dart';
 import 'hum.dart';
-import 'settlement_scene.dart';
 import 'tilt_input.dart';
 import 'rule_lessons.dart';
 import 'glyph_rain.dart';
@@ -50,6 +50,8 @@ class ColonyScreen extends StatefulWidget {
 
 class _ColonyScreenState extends State<ColonyScreen> {
   final _tilt = TiltInput();
+  final _boardScroll = ScrollController();
+  final _scrollViewport = GlobalKey();
   StreamSubscription<AccelerometerEvent>? _motion;
   late String _boardId;
   int? _cell;
@@ -69,6 +71,15 @@ class _ColonyScreenState extends State<ColonyScreen> {
   List<int> _newlyLit = [];
   int _revealSerial = 0;
   String? _teacherScheduled;
+  String? _strikeWorkerId;
+  int? _strikeSeam;
+  bool _strikeAll = false;
+  bool _strikeRequested = false;
+  bool _skipShatterMotion = false;
+  bool _showOpeningCue = false;
+  String? _draggedFragment;
+
+  bool get _liveShatter => run.showShatterScene;
 
   Campaign get run => widget.campaign;
   BoardSpec get board => run.board;
@@ -81,13 +92,21 @@ class _ColonyScreenState extends State<ColonyScreen> {
     _boardId = board.id;
     _updateBoard();
     _connectMotion();
+    if (run.tutorialReady && !run.openingCueSeen || _strikeRequested) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted)
+          _change(() {
+            if (_strikeRequested) _queueShatterStrike();
+          });
+      });
+    }
   }
 
   @override
   void didUpdateWidget(covariant ColonyScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.campaign != run || _boardId != board.id) _updateBoard();
-    if (board.gravity != (_motion != null) ||
+    if (run.canTilt != (_motion != null) ||
         oldWidget.tiltEnabled != widget.tiltEnabled) {
       _connectMotion();
     }
@@ -99,6 +118,15 @@ class _ColonyScreenState extends State<ColonyScreen> {
     _knownVisible = visible;
     if (_offer != null && !run.offers.any((offer) => offer.id == _offer))
       _offer = null;
+    if (_strikeAll &&
+        _strikeWorkerId == null &&
+        run.nextShatterWorker != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _strikeRequested && _strikeWorkerId == null) {
+          _change(_queueShatterStrike);
+        }
+      });
+    }
   }
 
   void _updateBoard() {
@@ -114,13 +142,20 @@ class _ColonyScreenState extends State<ColonyScreen> {
     _newlyLit = [];
     _tilt.reset(run.gravity);
     _teacherScheduled = null;
+    _strikeWorkerId = null;
+    _strikeSeam = null;
+    _strikeAll = false;
+    _strikeRequested = _liveShatter && run.shatter?.pendingWorkerId != null;
+    _skipShatterMotion = false;
+    _draggedFragment = null;
+    _showOpeningCue = false;
   }
 
   void _connectMotion() {
     final platform = defaultTargetPlatform;
     final supported =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-    if (!board.gravity || !widget.tiltEnabled || kIsWeb || !supported) {
+    if (!run.canTilt || !widget.tiltEnabled || kIsWeb || !supported) {
       unawaited(_motion?.cancel());
       _motion = null;
       return;
@@ -135,11 +170,21 @@ class _ColonyScreenState extends State<ColonyScreen> {
   @override
   void dispose() {
     unawaited(_motion?.cancel());
+    _boardScroll.dispose();
     super.dispose();
   }
 
   void _change(VoidCallback action) {
-    setState(action);
+    setState(() {
+      action();
+      if (run.sliding && !run.tutorialReady) {
+        _token = null;
+        _showOpeningCue = false;
+      }
+      if (run.tutorialReady && !run.openingCueSeen) {
+        _showOpeningCue = run.markOpeningCueSeen();
+      }
+    });
     if (_boardId != board.id) {
       setState(_updateBoard);
       _connectMotion();
@@ -189,11 +234,7 @@ class _ColonyScreenState extends State<ColonyScreen> {
     } else if (_offer case final String offer) {
       _claim(offer, index);
     } else if (_fragment case final String fragment) {
-      final accepted = run.executeBoardCommand(
-        BoardCommand.placeTile(index, fragment),
-      );
-      _result(accepted, 'This fragment cannot be placed in that square.');
-      if (accepted) _fragment = null;
+      _placeFragment(index, fragment);
     } else if (_digit case final int digit) {
       _place(index, digit);
     } else if (run.sliding) {
@@ -229,10 +270,25 @@ class _ColonyScreenState extends State<ColonyScreen> {
       _useToken(index, token);
     } else if (data.offerId case final String offer) {
       _claim(offer, index);
+    } else if (data.fragmentId case final String fragment) {
+      _placeFragment(index, fragment);
     } else if (data.value case final int digit) {
       _place(index, digit);
     }
   });
+
+  void _placeFragment(int index, String tileId) {
+    final accepted = run.executeBoardCommand(
+      BoardCommand.placeTile(index, tileId),
+    );
+    _result(
+      accepted,
+      _liveShatter
+          ? 'Continue to Renban to place loose digits.'
+          : 'This tile cannot be placed in that square.',
+    );
+    if (accepted) _fragment = null;
+  }
 
   void _useToken(int index, int token) {
     final accepted = run.placeTutorialToken(index, token: token);
@@ -292,14 +348,11 @@ class _ColonyScreenState extends State<ColonyScreen> {
 
   void _digitFromKeyboard(int index, int digit) => _change(() {
     _cell = index;
-    if (opening && run.tutorialTokens > 0 && digit == 4) {
-      final token = Iterable<int>.generate(
-        3,
-      ).firstWhere((id) => !run.usedTutorialTokens.contains(id));
-      _useToken(index, token);
-    } else {
-      _place(index, digit);
+    if (opening && run.tutorialTokens > 0) {
+      if (digit == 4 && _token != null) _useToken(index, _token!);
+      return;
     }
+    _place(index, digit);
   });
 
   void _erase(int index) => _change(() {
@@ -326,143 +379,115 @@ class _ColonyScreenState extends State<ColonyScreen> {
     final textTheme = Theme.of(context).textTheme;
     final reducedMotion =
         widget.reducedMotion || MediaQuery.disableAnimationsOf(context);
-    final tray = _tray();
-    final landscape = <Widget>[
-      _board(reducedMotion),
-      if (tray is! SizedBox) ...[const SizedBox(height: 12), tray],
-      const SizedBox(height: 4),
-      _boardTools(),
-    ];
-    return SingleChildScrollView(
+    final worldActive =
+        widget.showHabitat &&
+        run.creatures.isNotEmpty &&
+        !opening &&
+        !_liveShatter;
+    final content = SingleChildScrollView(
       key: const PageStorageKey('colony-board-scroll'),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
+      controller: _boardScroll,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 28),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 920),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide =
-                  constraints.maxWidth >= 700 &&
-                  widget.showHabitat &&
-                  run.creatures.isNotEmpty;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+          child: Builder(
+            builder: (context) {
+              final scene = Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 530),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        opening ? 'The missing four' : board.title,
-                        style: textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: Hum.ink,
-                        ),
+                      ColonyWorldAnchor(
+                        id: 'board',
+                        child: _boardScene(reducedMotion),
                       ),
-                      if (run.cleared)
-                        const Icon(
-                          Icons.check_circle_outline,
-                          color: Hum.focus,
-                          semanticLabel: 'Board cleared',
+                      if (opening && !run.cleared)
+                        _openingPrompt(reducedMotion),
+                      if (opening && !run.cleared)
+                        Text(
+                          run.sliding
+                              ? 'Slide a loose tile into a touching gap.'
+                              : run.objective,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: Hum.mutedInk,
+                          ),
                         ),
-                    ],
-                  ),
-                  if (opening && !run.cleared)
-                    _openingPrompt()
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4, bottom: 8),
-                      child: Text(
-                        board.description,
-                        style: textTheme.bodyMedium?.copyWith(
-                          color: Hum.mutedInk,
+                      if (run.cleared && board.id == 'growth-9')
+                        _clearActions(),
+                      if (!opening || run.tutorialTokens == 0)
+                        ColonyWorldAnchor(id: 'pad', child: _tray()),
+                      _boardTools(),
+                      if (run.cleared && board.id != 'growth-9') ...[
+                        _clearActions(),
+                        const SizedBox(height: 8),
+                      ],
+                      if (!opening)
+                        ColonyDescription(
+                          campaign: run,
+                          text: board.description,
                         ),
-                      ),
-                    ),
-                  if (grown ||
-                      run.creatures.isNotEmpty ||
-                      run.dna > 0 ||
-                      run.rna > 0)
-                    _resources(),
-                  if (!run.cleared)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        run.objective,
-                        style: textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  if (_stageGuidance case final String guidance)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        guidance,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: Hum.mutedInk,
-                        ),
-                      ),
-                    ),
-                  if (board.fog != FogKind.none) ...[
-                    _torchWorkRow(),
-                    const SizedBox(height: 8),
-                  ],
-                  if (_feedback != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _feedback!,
-                          style: TextStyle(
-                            color: _feedbackColor,
+                      if (!opening && !run.cleared)
+                        Text(
+                          run.objective,
+                          style: textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ),
-                    ),
-                  if (run.canCreateAmoeba) ...[
-                    _PrimaryAction(
-                      label: 'Create amoeba',
-                      icon: Icons.egg_alt_outlined,
-                      onPressed: () => _change(
-                        () => _result(
-                          run.createAmoeba(),
-                          'You need 3 DNA.',
-                          'The amoeba is looking for the last 4.',
+                      if (_stageGuidance case final String guidance)
+                        Text(guidance, style: textTheme.bodySmall),
+                      if (board.fog != FogKind.none) _torchWorkRow(),
+                      if (_feedback != null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              _feedback!,
+                              style: TextStyle(
+                                color: _feedbackColor,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (run.cleared) ...[
-                    _clearActions(),
-                    const SizedBox(height: 12),
-                  ],
-                  if (wide)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(flex: 5, child: Column(children: landscape)),
-                        const SizedBox(width: 20),
-                        Expanded(flex: 3, child: _habitat(reducedMotion)),
+                      if (run.canCreateAmoeba) ...[
+                        _PrimaryAction(
+                          label: 'Create amoeba',
+                          icon: Icons.egg_alt_outlined,
+                          onPressed: () => _change(
+                            () => _result(
+                              run.createAmoeba(),
+                              'You need 3 DNA.',
+                              'The amoeba is looking for the last 4.',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
                       ],
-                    )
-                  else ...[
-                    ...landscape,
-                    if (widget.showHabitat && run.creatures.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      _habitat(reducedMotion),
+                      if (grown || run.dna > 0 || run.rna > 0) _resources(),
+                      if (worldActive) _habitat(reducedMotion),
                     ],
-                  ],
-                ],
+                  ),
+                ),
               );
+              return worldActive
+                  ? ColonyWorld(
+                      campaign: run,
+                      reducedMotion: reducedMotion,
+                      child: scene,
+                    )
+                  : scene;
             },
           ),
         ),
       ),
+    );
+    return ColonyWorldViewport(
+      campaign: run,
+      reducedMotion: reducedMotion,
+      child: SizedBox(key: _scrollViewport, child: content),
     );
   }
 
@@ -529,43 +554,90 @@ class _ColonyScreenState extends State<ColonyScreen> {
     );
   }
 
-  Widget _openingPrompt() {
-    final pieces =
-        'In this 4×4 puzzle, the 4 is missing. Can you find someone to help you?'
-            .split('4');
+  Widget _openingPrompt(bool reducedMotion) {
+    const sentence =
+        'In this 4×4 puzzle, the 4 is missing. Can you find someone to help you?';
+    final style = Theme.of(
+      context,
+    ).textTheme.bodyLarge?.copyWith(color: Hum.ink, height: 1.35);
+    final armed = run.tutorialTokens > 0 && (run.tutorialReady || !run.sliding);
+    if (!armed && run.usedTutorialTokens.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(sentence, style: style),
+      );
+    }
+    final pieces = sentence.split('4');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            for (var i = 0; i < pieces.length; i++) ...[
-              TextSpan(text: pieces[i]),
-              if (i < pieces.length - 1)
-                WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: run.usedTutorialTokens.contains(i)
-                      ? Semantics(
-                          label: '4 tile placed',
-                          child: const ExcludeSemantics(
-                            child: BoardDigitFace(value: 4, used: true),
-                          ),
-                        )
-                      : _DigitControl(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                for (var i = 0; i < pieces.length; i++) ...[
+                  TextSpan(text: pieces[i]),
+                  if (i < pieces.length - 1)
+                    if (run.usedTutorialTokens.contains(i))
+                      const TextSpan(
+                        text: '4',
+                        semanticsLabel: '4 placed',
+                        style: TextStyle(color: Hum.mutedInk),
+                      )
+                    else
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.baseline,
+                        baseline: TextBaseline.alphabetic,
+                        child: _OpeningGlyph(
                           key: ValueKey('tutorial-token-$i'),
-                          data: BoardDrag.digit(4, token: i),
-                          label: '4, sentence tile ${i + 1} of 3',
-                          selected: _token == i,
-                          offered: run.tutorialReady || !run.sliding,
-                          onTap: () => _selectToken(i),
+                          index: i,
+                          style: style?.copyWith(
+                            fontSize: MediaQuery.textScalerOf(
+                              context,
+                            ).scale(style.fontSize ?? 16),
+                          ),
+                          shake: i == 2 && _showOpeningCue && !reducedMotion,
+                          selected: i == _token,
+                          onPressed: () => _selectToken(i),
                           onDrag: _setDragging,
                         ),
-                ),
-            ],
-          ],
-        ),
-        style: Theme.of(
-          context,
-        ).textTheme.bodyLarge?.copyWith(color: Hum.ink, height: 1.35),
+                      ),
+                ],
+              ],
+            ),
+            style: style,
+          ),
+          if (armed)
+            Semantics(
+              liveRegion: true,
+              child: TextButton(
+                onPressed: _openingTokenPicker,
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                child: const Text('Where are the numbers?'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _openingTokenPicker() {
+    _sheet<void>(
+      'Choose a printed 4',
+      (sheet) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < 3; i++)
+            if (!run.usedTutorialTokens.contains(i))
+              ListTile(
+                title: Text('Printed 4, ${i + 1} of 3'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _selectToken(i);
+                },
+              ),
+        ],
       ),
     );
   }
@@ -593,6 +665,170 @@ class _ColonyScreenState extends State<ColonyScreen> {
     ),
   );
 
+  Widget _boardScene(bool reducedMotion) {
+    final ledger = run.shatter;
+    if (ledger == null ||
+        !_liveShatter && (board.id != 'renban' || !ledger.canSort)) {
+      return _board(reducedMotion);
+    }
+    final pieces = ledger.fragments.values
+        .where((item) => item.state == ShatterFragmentState.unsorted)
+        .toList();
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 530),
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                _board(reducedMotion),
+                SizedBox(
+                  height: ShatterSpill.height,
+                  width: double.infinity,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Hum.paper,
+                      border: Border.all(color: Hum.grid),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: Text(
+                          pieces.isEmpty ? 'Digits fall here' : 'Loose digits',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (pieces.isNotEmpty)
+              Positioned.fill(
+                child: ShatterSpill(
+                  key: ValueKey('spill-${ledger.id}'),
+                  pieces: pieces,
+                  selectedId: _fragment,
+                  gravity: run.gravity,
+                  sourceCell: run.shatterSourceCell,
+                  animateRelease: _liveShatter && !_skipShatterMotion,
+                  reducedMotion: reducedMotion || _skipShatterMotion,
+                  onSelect: _selectFragment,
+                  onDragPosition: _scrollForShatterDrag,
+                  onHold: (id) {
+                    if (!mounted) return;
+                    _draggedFragment = id;
+                    _setDragging(id != null);
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _scrollForShatterDrag(Offset global) {
+    final viewport = _scrollViewport.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || !_boardScroll.hasClients) return;
+    final y = viewport.globalToLocal(global).dy;
+    const edge = 50.0;
+    final offset = y < edge
+        ? -((edge - y) / 4).clamp(0, 18)
+        : ((y - viewport.size.height + edge) / 4).clamp(0, 18);
+    if (offset == 0) return;
+    final position = _boardScroll.position;
+    _boardScroll.jumpTo(
+      (position.pixels + offset).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+    );
+  }
+
+  void _selectFragment(ShatterFragment fragment) => _change(() {
+    _releaseOffer();
+    _digit = _token = _slide = null;
+    _fragment = _fragment == fragment.tileId ? null : fragment.tileId;
+    _feedback = _fragment == null
+        ? null
+        : _liveShatter
+        ? 'Tap pad ${fragment.digit} to sort this digit.'
+        : 'Tap a square for ${fragment.digit}, or sort it into the pad.';
+  });
+
+  void _sortFragmentAtPad(int digit, String tileId) => _change(() {
+    final fragment = run.shatter?.fragments[tileId];
+    if (fragment?.digit != digit) {
+      _feedback = 'Use the ${fragment?.digit} pad slot for this digit.';
+      return;
+    }
+    final sorted = run.sortShatterFragment(tileId);
+    if (!sorted) return;
+    if (_fragment == tileId) _fragment = null;
+    _feedback = '$digit sorted into the pad.';
+  });
+
+  Widget _shatterPileTools() {
+    final ledger = run.shatter!;
+    return Wrap(
+      spacing: 8,
+      children: [
+        OutlinedButton.icon(
+          onPressed: _looseDigitPicker,
+          icon: const Icon(Icons.numbers),
+          label: Text('Loose digits (${ledger.unsortedCount})'),
+        ),
+        TextButton(
+          onPressed: () => _change(() {
+            final held = _draggedFragment ?? _fragment;
+            run.sortRemainingShatter(except: held);
+          }),
+          child: const Text('Sort remaining'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _looseDigitPicker() async {
+    final ledger = run.shatter;
+    if (ledger == null) return;
+    final groups = <int, List<ShatterFragment>>{};
+    for (final fragment in ledger.fragments.values) {
+      if (fragment.state == ShatterFragmentState.unsorted) {
+        (groups[fragment.digit] ??= []).add(fragment);
+      }
+    }
+    await _sheet<void>(
+      'Loose digits',
+      (sheet) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final entry in groups.entries)
+            ListTile(
+              title: Text('${entry.key} · ${entry.value.length} loose'),
+              onTap: _liveShatter
+                  ? null
+                  : () {
+                      Navigator.pop(sheet);
+                      _selectFragment(entry.value.first);
+                    },
+              trailing: IconButton(
+                tooltip: 'Sort ${entry.key} into pad',
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  _sortFragmentAtPad(entry.key, entry.value.first.tileId);
+                },
+                icon: const Icon(Icons.move_to_inbox_outlined),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _board(bool reducedMotion) {
     final allMarks = board.rules
         .where(
@@ -611,8 +847,6 @@ class _ColonyScreenState extends State<ColonyScreen> {
               .firstOrNull
               ?.cells
         : null;
-    final reaction = run.reaction;
-    final crew = _reactionCrew(reaction);
     List<int> torchCells(ColonyJob job) {
       if (job.reveal == 'starter') return board.starterPatch;
       return board.reveals
@@ -629,40 +863,16 @@ class _ColonyScreenState extends State<ColonyScreen> {
         ))
           (job: job, worker: worker, cells: torchCells(job)),
     ];
-    final busyWorkers = run.jobs.map((job) => job.workerId).toSet();
-    final homeLimit = math.max(0, 6 - torchTrips.length - crew.length);
-    final residentHomes = [
-      for (final address in run.residentAddresses.entries)
-        if (!busyWorkers.contains(address.key) &&
-            run.visible.contains(address.value))
-          for (final resident in run.creatures.where(
-            (creature) => creature.id == address.key,
-          ))
-            (resident: resident, cell: address.value),
-    ].take(homeLimit).toList();
-    final scenicLimit = math.max(
-      0,
-      6 - torchTrips.length - crew.length - residentHomes.length,
-    );
-    final residentHomeIds = residentHomes
-        .map((home) => home.resident.id)
-        .toSet();
-    final reactionIds = crew.map((resident) => resident.id).toSet();
-    final roamingResidents = run.antics == Antics.off
-        ? const <Creature>[]
-        : run.creatures
-              .where(
-                (resident) =>
-                    !busyWorkers.contains(resident.id) &&
-                    !residentHomeIds.contains(resident.id) &&
-                    !reactionIds.contains(resident.id),
-              )
-              .take(scenicLimit)
-              .toList(growable: false);
+    final detached = run.detachedShatterCells;
     final game = SudokuBoardView(
       key: ValueKey(board.id),
       size: board.size,
-      cells: run.cells,
+      cells: detached.isEmpty
+          ? run.cells
+          : [
+              for (final index in board.indices)
+                detached.contains(index) ? 0 : run.cells[index],
+            ],
       regions: board.regions,
       fixed: run.fixed,
       anchors: run.anchors,
@@ -700,36 +910,25 @@ class _ColonyScreenState extends State<ColonyScreen> {
             child: Stack(
               children: [
                 game,
-                if (roamingResidents.isNotEmpty)
+                if (_liveShatter &&
+                    _strikeWorkerId == null &&
+                    run.shatter!.canStrike)
                   Positioned.fill(
-                    child: BoardRoamingLayer(
-                      dimension: board.size,
-                      cells: run.cells,
-                      visible: run.visible,
-                      residents: roamingResidents,
-                      reducedMotion: reducedMotion,
+                    child: ShatterSeamTarget(
+                      seam: run.shatter!.openedSeams,
+                      onPressed: () => _change(_queueShatterStrike),
                     ),
                   ),
-                for (final home in residentHomes)
+                if (_liveShatter && _strikeWorkerId != null)
                   Positioned.fill(
-                    child: ResidentHomeMoment(
-                      key: ValueKey('resident-home-${home.resident.id}'),
-                      dimension: board.size,
-                      cell: home.cell,
-                      resident: home.resident,
+                    child: ShatterStrike(
+                      key: ValueKey('strike-$_strikeSeam-$_strikeWorkerId'),
+                      worker: run.creatures.firstWhere(
+                        (worker) => worker.id == _strikeWorkerId,
+                      ),
+                      seam: _strikeSeam!,
                       reducedMotion: reducedMotion,
-                    ),
-                  ),
-                if (run.shatter case final ShatterLedger ledger
-                    when !ledger.assembled)
-                  Positioned.fill(
-                    child: GridShatterMoment(
-                      key: ValueKey('shatter-${ledger.openedSeams}'),
-                      dimension: board.size,
-                      openedSeams: ledger.openedSeams,
-                      totalSeams: ledger.totalSeams,
-                      workers: run.creatures.take(4).toList(),
-                      reducedMotion: reducedMotion,
+                      onContact: _commitShatterStrike,
                     ),
                   ),
                 for (final trip in torchTrips)
@@ -739,20 +938,6 @@ class _ColonyScreenState extends State<ColonyScreen> {
                       dimension: board.size,
                       cells: trip.cells,
                       worker: trip.worker,
-                      reducedMotion: reducedMotion,
-                    ),
-                  ),
-                if (reaction != null &&
-                    reaction.index >= 0 &&
-                    run.visible.contains(reaction.index) &&
-                    crew.isNotEmpty)
-                  Positioned.fill(
-                    child: _CellReaction(
-                      key: ValueKey('reaction-${reaction.dueAt}'),
-                      boardSize: board.size,
-                      index: reaction.index,
-                      crew: crew,
-                      cheer: reaction.kind == ReactionKind.flock,
                       reducedMotion: reducedMotion,
                     ),
                   ),
@@ -806,18 +991,16 @@ class _ColonyScreenState extends State<ColonyScreen> {
         run.tray.values.every((value) => value == 0) &&
         run.offers.isEmpty)
       return const SizedBox.shrink();
-    int unsorted(int digit) =>
-        run.shatter?.fragments.values
-            .where(
-              (fragment) =>
-                  fragment.digit == digit &&
-                  fragment.state == ShatterFragmentState.unsorted,
-            )
-            .length ??
-        0;
     int unreserved(int digit) =>
-        run.tileSupply[digit - 1].available -
-        unsorted(digit) -
+        (_liveShatter
+            ? run.shatter!.fragments.values
+                  .where(
+                    (fragment) =>
+                        fragment.digit == digit &&
+                        fragment.state == ShatterFragmentState.stock,
+                  )
+                  .length
+            : run.tileSupply[digit - 1].available) -
         run.offers
             .where((offer) => offer.idle && offer.digit == digit)
             .fold(0, (sum, offer) => sum + offer.count);
@@ -855,44 +1038,7 @@ class _ColonyScreenState extends State<ColonyScreen> {
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
                   for (var digit = 1; digit <= 9; digit++)
-                    if (!run.tileSupply[digit - 1].enabled)
-                      Semantics(
-                        label: 'Digit $digit unavailable on this board',
-                        enabled: false,
-                        child: ExcludeSemantics(
-                          child: BoardDigitFace(value: digit, used: true),
-                        ),
-                      )
-                    else if (!_notes && unreserved(digit) == 0)
-                      Semantics(
-                        key: ValueKey('tray-$digit'),
-                        label: 'Digit $digit, none available. Request $digit',
-                        button: true,
-                        onTap: () => _requests(digit),
-                        child: ExcludeSemantics(
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () => _requests(digit),
-                            child: BoardDigitFace(
-                              value: digit,
-                              used: true,
-                              footer: 'request',
-                            ),
-                          ),
-                        ),
-                      )
-                    else
-                      _DigitControl(
-                        key: ValueKey('tray-$digit'),
-                        data: BoardDrag.digit(digit),
-                        label: _notes
-                            ? 'Candidate $digit'
-                            : 'Digit $digit, ${unreserved(digit)} available',
-                        count: _notes ? null : unreserved(digit),
-                        selected: _digit == digit,
-                        onTap: () => _selectDigit(digit),
-                        onDrag: _setDragging,
-                      ),
+                    _padDropTarget(digit, unreserved(digit)),
                 ],
               ),
             ),
@@ -972,56 +1118,9 @@ class _ColonyScreenState extends State<ColonyScreen> {
                 ),
               ),
           ],
-          if (run.shatter case final ShatterLedger ledger
-              when ledger.canSort) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Loose fragments',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => _change(run.sortRemainingShatter),
-                  child: const Text('Sort remaining'),
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final fragment in ledger.fragments.values.where(
-                  (item) => item.state == ShatterFragmentState.unsorted,
-                ))
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ChoiceChip(
-                        selected: _fragment == fragment.tileId,
-                        label: Text('${fragment.digit} · Use'),
-                        onSelected: (_) => _change(() {
-                          _releaseOffer();
-                          _digit = _token = _slide = null;
-                          _fragment = fragment.tileId;
-                          _feedback =
-                              'Tap an eligible square for ${fragment.digit}.';
-                        }),
-                      ),
-                      IconButton(
-                        tooltip: 'Sort ${fragment.digit} into pad',
-                        onPressed: () => _change(
-                          () => run.sortShatterFragment(fragment.tileId),
-                        ),
-                        icon: const Icon(Icons.move_to_inbox_outlined),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-          ],
+          if ((_liveShatter || board.id == 'renban') &&
+              run.shatter?.canSort == true)
+            _shatterPileTools(),
           if (run.reaction case final CreatureReaction reaction
               when reaction.index < 0)
             if (_reactionCrew(reaction).isNotEmpty)
@@ -1034,9 +1133,71 @@ class _ColonyScreenState extends State<ColonyScreen> {
                     widget.reducedMotion ||
                     MediaQuery.disableAnimationsOf(context),
               ),
-          if (board.gravity) _gravityControls(),
+          if (run.canTilt) _gravityControls(),
         ],
       ),
+    );
+  }
+
+  Widget _padDropTarget(int digit, int count) {
+    final enabled = run.tileSupply[digit - 1].enabled;
+    void onTap() {
+      if (_fragment case final String fragment
+          when run.shatter?.fragments[fragment]?.state ==
+              ShatterFragmentState.unsorted) {
+        _sortFragmentAtPad(digit, fragment);
+      } else if (!_liveShatter && !_notes && count == 0) {
+        _requests(digit);
+      } else if (!_liveShatter) {
+        _selectDigit(digit);
+      }
+    }
+
+    final label = _notes
+        ? 'Candidate $digit'
+        : 'Digit $digit, $count available';
+    if (!enabled) {
+      return Semantics(
+        label: 'Digit $digit unavailable on this board',
+        enabled: false,
+        child: ExcludeSemantics(
+          child: BoardDigitFace(value: digit, used: true),
+        ),
+      );
+    }
+    return DragTarget<BoardDrag>(
+      onWillAcceptWithDetails: (details) => details.data.fragmentId != null,
+      onAcceptWithDetails: (details) =>
+          _sortFragmentAtPad(digit, details.data.fragmentId!),
+      builder: (context, candidates, _) =>
+          !_liveShatter && (_notes || count > 0)
+          ? _DigitControl(
+              key: ValueKey('tray-$digit'),
+              data: BoardDrag.digit(digit),
+              label: label,
+              count: _notes ? null : count,
+              selected: _digit == digit,
+              onTap: onTap,
+              onDrag: _setDragging,
+            )
+          : Semantics(
+              key: ValueKey('tray-$digit'),
+              label: _liveShatter
+                  ? label
+                  : 'Digit $digit, none available. Request $digit',
+              button: true,
+              onTap: onTap,
+              child: ExcludeSemantics(
+                child: InkWell(
+                  onTap: onTap,
+                  child: BoardDigitFace(
+                    value: digit,
+                    selected: candidates.isNotEmpty,
+                    footer: _liveShatter ? '×$count' : 'request',
+                  ),
+                ),
+              ),
+            ),
     );
   }
 
@@ -1111,6 +1272,12 @@ class _ColonyScreenState extends State<ColonyScreen> {
           icon: const Icon(Icons.undo),
           label: const Text('Undo'),
         ),
+        if (opening && !run.cleared)
+          TextButton.icon(
+            onPressed: _confirmRetry,
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('Restart'),
+          ),
         if (grown && !run.cleared) ...[
           FilterChip(
             label: const Text('Notes'),
@@ -1165,6 +1332,64 @@ class _ColonyScreenState extends State<ColonyScreen> {
     ),
   );
 
+  Widget _shatterActions(ShatterLedger ledger) {
+    if (ledger.assembled) {
+      return _PrimaryAction(
+        label: 'Continue to Renban',
+        icon: Icons.arrow_forward,
+        onPressed: () => _change(() {
+          _result(
+            run.openBoard('renban'),
+            'The Renban lesson is still locked.',
+          );
+        }),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            '${ledger.openedSeams} of ${ledger.totalSeams} seams open',
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            OutlinedButton(
+              onPressed: _strikeWorkerId == null
+                  ? () => _change(_queueShatterStrike)
+                  : null,
+              child: const Text('Strike next seam'),
+            ),
+            FilledButton(
+              onPressed: _strikeAll
+                  ? null
+                  : () => _change(() {
+                      _strikeAll = true;
+                      _queueShatterStrike();
+                    }),
+              child: const Text('Break remaining'),
+            ),
+            TextButton(
+              onPressed: () => _change(() {
+                _strikeWorkerId = null;
+                _strikeSeam = null;
+                _strikeAll = false;
+                _strikeRequested = false;
+                _skipShatterMotion = true;
+                run.skipShatterAnimation();
+              }),
+              child: const Text('Skip animation'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _clearActions() {
     if (run.libraryChallenge) {
       return _PrimaryAction(
@@ -1173,7 +1398,10 @@ class _ColonyScreenState extends State<ColonyScreen> {
         onPressed: () => _change(() => run.returnToCampaign()),
       );
     }
-    if (board.id == 'growth-9' && run.shatter?.assembled != true) {
+    if (_liveShatter) {
+      return _shatterActions(run.shatter!);
+    }
+    if (board.id == 'growth-9' && run.needsShatter) {
       return _PrimaryAction(
         label: 'Break open the grid',
         icon: Icons.grid_off_outlined,
@@ -1238,164 +1466,13 @@ class _ColonyScreenState extends State<ColonyScreen> {
     );
   }
 
-  Widget _habitat(bool reducedMotion) {
-    final firstOffer = run.offers.firstOrNull;
-    final trip = run.jobs.firstOrNull;
-    final reaction = run.reaction;
-    final worker = firstOffer?.workerId ?? trip?.workerId ?? reaction?.workerId;
-    final creature =
-        run.creatures.where((creature) => creature.id == worker).firstOrNull ??
-        run.creatures.firstOrNull;
-    if (creature == null) return const SizedBox.shrink();
-    final reactionText = switch (reaction?.kind.name) {
-      'curious' => 'A helper is inspecting a digit.',
-      'collector' => 'A helper took a conflicting digit.',
-      'tinkerer' => 'A helper tapped a conflicting digit.',
-      'puzzled' => 'A helper spotted a conflict.',
-      'flock' => 'Helpers found a favorite digit.',
-      _ => null,
-    };
-    final status = firstOffer != null
-        ? 'Offering ${firstOffer.digit}'
-        : trip != null
-        ? switch (trip.kind.name) {
-            'torch' => 'Carrying a torch',
-            'building' => 'Gathering materials',
-            _ => 'Fetching ${trip.digit}',
-          }
-        : reactionText ?? 'Ready for a job';
-    final pose = firstOffer != null
-        ? CreaturePose.carry
-        : trip != null
-        ? CreaturePose.carry
-        : reactionText != null
-        ? reaction?.kind.name == 'flock'
-              ? CreaturePose.cheer
-              : CreaturePose.puzzled
-        : CreaturePose.idle;
-    return _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Habitat',
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 4),
-          SettlementScene(
-            seed: run.seed,
-            creatures: run.creatures,
-            jobs: run.jobs,
-            projects: run.projects,
-            projectProgresses: [
-              for (final project in run.projects)
-                run.projectProgress(project.id),
-            ],
-            buildings: run.buildings,
-            buildingGlyphs: run.buildingGlyphs,
-            materials: run.materials,
-            campaign: run,
-            socialMoments: run.socialMoments,
-            antics: run.antics,
-            reducedMotion: reducedMotion,
-            onResidentPressed: widget.onOpenProfile,
-          ),
-          const Divider(height: 12),
-          Row(
-            children: [
-              _OfferSprite(
-                offer: firstOffer,
-                onSelect: _selectOffer,
-                onDrag: (dragging) {
-                  _setDragging(dragging);
-                  if (firstOffer != null) {
-                    if (dragging) _change(() => run.holdOffer(firstOffer.id));
-                    if (!dragging && _offer != firstOffer.id)
-                      _change(() => run.holdOffer(null));
-                  }
-                },
-                child: _WorkerTrip(
-                  trip: trip?.id,
-                  reducedMotion: reducedMotion,
-                  child: CreatureSprite(
-                    creature: creature,
-                    size: 68,
-                    pose: pose,
-                    cargo:
-                        firstOffer?.digit.toString() ??
-                        switch (trip?.kind) {
-                          TaskKind.building =>
-                            trip!.glyphs.map((glyph) => glyph.glyph).join(),
-                          TaskKind.torch => '✶',
-                          TaskKind.digit => trip!.digit?.toString(),
-                          null => null,
-                        },
-                    reducedMotion: reducedMotion,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      creature.name,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    Text(status, style: const TextStyle(color: Hum.mutedInk)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: 4,
-            children: [
-              if (firstOffer != null)
-                TextButton(
-                  onPressed: () => _selectOffer(firstOffer),
-                  child: Text('Take ${firstOffer.digit}'),
-                ),
-              if (run.stashedDigit != null)
-                TextButton(
-                  onPressed: () => _change(
-                    () => _result(
-                      run.recallStash(),
-                      'The digit has already returned.',
-                    ),
-                  ),
-                  child: const Text('Bring back'),
-                ),
-              if (widget.onOpenProfile != null)
-                TextButton(
-                  onPressed: () => widget.onOpenProfile!(creature),
-                  child: const Text('Profile'),
-                ),
-              for (final project in run.projects.where(
-                (item) => run.buildings.contains(item.id),
-              ))
-                Tooltip(
-                  message: '${project.name} built',
-                  child: SettlementProjectPreview(
-                    glyphs: run.buildingGlyphs[project.id]!,
-                    complete: true,
-                  ),
-                ),
-              if (grown || run.cleared)
-                TextButton.icon(
-                  onPressed: _settlement,
-                  icon: const Icon(Icons.cottage_outlined),
-                  label: const Text('Colony jobs'),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _habitat(bool reducedMotion) => ColonyRoster(
+    campaign: run,
+    onChanged: widget.onChanged,
+    onOpenJobs: _settlement,
+    onProfile: widget.onOpenProfile,
+    onOffer: _selectOffer,
+  );
 
   Future<T?> _sheet<T>(String title, Widget Function(BuildContext) content) =>
       showModalBottomSheet<T>(
@@ -1745,86 +1822,42 @@ class _ColonyScreenState extends State<ColonyScreen> {
   }
 
   void _shatterGrid() {
-    run.beginShatter();
-    widget.onChanged();
-    _sheet<void>(
-      'Break open the grid',
-      (sheet) => StatefulBuilder(
-        builder: (context, update) {
-          final ledger = run.shatter!;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                ledger.assembled
-                    ? 'The crew has lifted the frame. Numbered fragments are ready beside the Renban board.'
-                    : 'Choose a seam for the next named worker, or cue the remaining strikes.',
-              ),
-              const SizedBox(height: 12),
-              LinearProgressIndicator(
-                value: ledger.totalSeams == 0
-                    ? 1
-                    : ledger.openedSeams / ledger.totalSeams,
-                semanticsLabel:
-                    '${ledger.openedSeams} of ${ledger.totalSeams} seams open',
-                color: Hum.pearEdge,
-                backgroundColor: Hum.cyan,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${ledger.openedSeams} of ${ledger.totalSeams} seams open',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              if (!ledger.assembled)
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: ledger.canStrike
-                          ? () {
-                              run.strikeShatterSeam();
-                              update(() {});
-                              setState(() {});
-                              widget.onChanged();
-                            }
-                          : null,
-                      icon: const Icon(Icons.gesture),
-                      label: const Text('Strike next seam'),
-                    ),
-                    FilledButton.icon(
-                      onPressed: ledger.canStrike
-                          ? () {
-                              run.breakRemaining();
-                              update(() {});
-                              setState(() {});
-                              widget.onChanged();
-                            }
-                          : null,
-                      icon: const Icon(Icons.auto_fix_high_outlined),
-                      label: const Text('Break remaining'),
-                    ),
-                  ],
-                )
-              else
-                _PrimaryAction(
-                  label: 'Continue to Renban',
-                  icon: Icons.arrow_forward,
-                  onPressed: () {
-                    Navigator.pop(sheet);
-                    _change(() {
-                      _result(
-                        run.openBoard(ledger.destinationBoardId),
-                        'The Renban lesson is still locked.',
-                      );
-                    });
-                  },
-                ),
-            ],
-          );
-        },
-      ),
-    );
+    _change(() {
+      if (!run.beginShatter()) return;
+      _strikeAll = false;
+      _queueShatterStrike();
+    });
+    _connectMotion();
+  }
+
+  void _queueShatterStrike() {
+    if (_strikeWorkerId != null ||
+        !_liveShatter ||
+        run.shatter?.canStrike != true)
+      return;
+    _strikeRequested = true;
+    final worker = run.prepareShatterStrike();
+    if (worker == null) {
+      _feedback = 'The crew will strike after its current work is finished.';
+      return;
+    }
+    _strikeRequested = false;
+    _strikeWorkerId = worker.id;
+    _strikeSeam = run.shatter!.openedSeams;
+    _feedback = null;
+  }
+
+  void _commitShatterStrike() {
+    if (!mounted || _strikeWorkerId == null) return;
+    _change(() {
+      final workerId = _strikeWorkerId!;
+      _strikeWorkerId = null;
+      _strikeSeam = null;
+      final committed = run.strikeShatterSeam(workerId: workerId);
+      if ((_strikeAll || !committed) && run.shatter?.canStrike == true) {
+        _queueShatterStrike();
+      }
+    });
   }
 
   void _more() {
@@ -2645,6 +2678,7 @@ class _ColonyManagementScreenState extends State<ColonyManagementScreen> {
                   ),
                 for (final project in projects)
                   ExpansionTile(
+                    key: PageStorageKey('project-${project.id}'),
                     tilePadding: EdgeInsets.zero,
                     title: Text(project.name),
                     subtitle: Text(_projectStatus(project)),
@@ -3264,6 +3298,88 @@ class _PrimaryAction extends StatelessWidget {
   );
 }
 
+class _OpeningGlyph extends StatelessWidget {
+  const _OpeningGlyph({
+    super.key,
+    required this.index,
+    required this.style,
+    required this.shake,
+    required this.selected,
+    required this.onPressed,
+    required this.onDrag,
+  });
+
+  final int index;
+  final TextStyle? style;
+  final bool shake;
+  final bool selected;
+  final VoidCallback onPressed;
+  final ValueChanged<bool> onDrag;
+
+  @override
+  Widget build(BuildContext context) {
+    final glyph = Text(
+      '4',
+      textScaler: TextScaler.noScaling,
+      style: style?.copyWith(
+        color: selected ? Hum.focus : null,
+        decoration: TextDecoration.underline,
+        decorationColor: Hum.focus,
+      ),
+    );
+    return Semantics(
+      label: 'Printed 4, ${index + 1} of 3',
+      button: true,
+      selected: selected,
+      onTap: onPressed,
+      child: ExcludeSemantics(
+        child: FocusableActionDetector(
+          shortcuts: const {
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                onPressed();
+                return null;
+              },
+            ),
+          },
+          child: Draggable<BoardDrag>(
+            data: BoardDrag.digit(4, token: index),
+            maxSimultaneousDrags: 1,
+            onDragStarted: () => onDrag(true),
+            onDragEnd: (_) => onDrag(false),
+            feedback: const BoardDigitFace(value: 4, selected: true),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onPressed,
+              child: shake
+                  ? TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 250),
+                      child: glyph,
+                      builder: (context, progress, child) =>
+                          Transform.translate(
+                            offset: Offset(
+                              math.sin(progress * math.pi * 4) *
+                                  (1 - progress) *
+                                  2,
+                              0,
+                            ),
+                            child: child,
+                          ),
+                    )
+                  : glyph,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DigitControl extends StatefulWidget {
   const _DigitControl({
     super.key,
@@ -3425,104 +3541,6 @@ class _OutsideClues extends StatelessWidget {
       },
     );
   }
-}
-
-class _OfferSprite extends StatelessWidget {
-  const _OfferSprite({
-    required this.offer,
-    required this.onSelect,
-    required this.onDrag,
-    required this.child,
-  });
-
-  final DigitOffer? offer;
-  final ValueChanged<DigitOffer> onSelect;
-  final ValueChanged<bool> onDrag;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = offer;
-    if (active == null) return child;
-    return Draggable<BoardDrag>(
-      data: BoardDrag.digit(active.digit, offerId: active.id),
-      maxSimultaneousDrags: 1,
-      feedback: BoardDigitFace(value: active.digit, offer: true),
-      onDragStarted: () => onDrag(true),
-      onDragEnd: (_) => onDrag(false),
-      child: GestureDetector(onTap: () => onSelect(active), child: child),
-    );
-  }
-}
-
-class _WorkerTrip extends StatelessWidget {
-  const _WorkerTrip({
-    required this.trip,
-    required this.reducedMotion,
-    required this.child,
-  });
-  final String? trip;
-  final bool reducedMotion;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (trip == null || reducedMotion) return child;
-    return TweenAnimationBuilder<double>(
-      key: ValueKey(trip),
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 1200),
-      child: child,
-      builder: (context, progress, sprite) => Transform.translate(
-        offset: Offset(math.sin(progress * math.pi) * 13, 0),
-        child: sprite,
-      ),
-    );
-  }
-}
-
-class _CellReaction extends StatelessWidget {
-  const _CellReaction({
-    super.key,
-    required this.boardSize,
-    required this.index,
-    required this.crew,
-    required this.cheer,
-    required this.reducedMotion,
-  });
-  final int boardSize;
-  final int index;
-  final List<Creature> crew;
-  final bool cheer;
-  final bool reducedMotion;
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ExcludeSemantics(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final step = constraints.maxWidth / boardSize;
-          return Stack(
-            children: [
-              for (final (sequence, creature) in crew.indexed)
-                Positioned(
-                  left:
-                      (index % boardSize + (sequence.isEven ? .02 : .63)) *
-                      step,
-                  top: (index ~/ boardSize + (sequence < 2 ? .70 : .00)) * step,
-                  child: _ReactionSprite(
-                    creature: creature,
-                    extent: step * .32,
-                    cheer: cheer,
-                    reducedMotion: reducedMotion,
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
-    ),
-  );
 }
 
 class _TrayReaction extends StatelessWidget {

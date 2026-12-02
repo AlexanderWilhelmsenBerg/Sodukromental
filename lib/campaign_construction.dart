@@ -130,11 +130,29 @@ extension CampaignConstruction on Campaign {
             requirement.value,
       );
 
-  String? _constructionWorker(String projectId) =>
-      _projectWorkers[projectId]?.firstOrNull ??
-      _workingCreatures.firstOrNull?.id;
+  String? _constructionWorker(String projectId, {bool visible = true}) {
+    final committed = jobs.map((job) => job.workerId).toSet();
+    final candidates = _workingCreatures.where(
+      (resident) =>
+          !committed.contains(resident.id) &&
+          (!visible || _residentMayOfferFavorite(resident.id)) &&
+          !_current.offers.any((offer) => offer.workerId == resident.id),
+    );
+    return candidates
+            .where(
+              (resident) =>
+                  _projectWorkers[projectId]?.contains(resident.id) ?? false,
+            )
+            .firstOrNull
+            ?.id ??
+        candidates.firstOrNull?.id;
+  }
 
-  void _scheduleNextConstruction(ConstructionProjectWork work, int baseTime) {
+  void _scheduleNextConstruction(
+    ConstructionProjectWork work,
+    int baseTime, {
+    bool visible = true,
+  }) {
     if (work.paused || work.rewardApplied) return;
     if (work.loads.any((load) => load.dueAt != null)) return;
     final cut = work.loads
@@ -149,18 +167,23 @@ extension CampaignConstruction on Campaign {
       if (work.complete) _finishConstruction(work);
       return;
     }
+    final worker = cut == null
+        ? _constructionWorker(work.projectId, visible: visible)
+        : null;
+    if (cut == null && worker == null) return;
     next
       ..stage = cut == null
           ? ConstructionLoadStage.cutting
           : ConstructionLoadStage.cut
-      ..workerId = cut == null ? _constructionWorker(work.projectId) : null
+      ..workerId = worker
       ..dueAt = baseTime + _constructionLegMs;
   }
 
-  bool _advanceConstruction(int target) {
+  bool _advanceConstruction(int target, {required bool visible}) {
     var changed = false;
     for (final work in _construction.values.toList()) {
       if (work.paused || work.rewardApplied) continue;
+      _scheduleNextConstruction(work, _clock, visible: visible);
       while (true) {
         final active = work.loads
             .where((load) => load.dueAt != null && load.dueAt! <= target)
@@ -171,6 +194,7 @@ extension CampaignConstruction on Campaign {
         final wasInstalling = previous == ConstructionLoadStage.installing;
         if (wasInstalling && active.workerId != null) {
           final workerId = active.workerId!;
+          if (visible) _visibleTripComplete(workerId);
           _projectWorkers
               .putIfAbsent(work.projectId, () => <String>{})
               .add(workerId);
@@ -181,17 +205,25 @@ extension CampaignConstruction on Campaign {
               ..stage = ConstructionLoadStage.cut
               ..workerId = null
               ..dueAt = null;
-            _scheduleNextConstruction(work, completedAt);
+            _scheduleNextConstruction(work, completedAt, visible: visible);
           case ConstructionLoadStage.cut:
-            active
-              ..stage = ConstructionLoadStage.installing
-              ..workerId = _constructionWorker(work.projectId)
-              ..dueAt = completedAt + _constructionLegMs;
+            final worker = _constructionWorker(
+              work.projectId,
+              visible: visible,
+            );
+            if (worker == null) {
+              active.dueAt = target + 1;
+            } else {
+              active
+                ..stage = ConstructionLoadStage.installing
+                ..workerId = worker
+                ..dueAt = completedAt + _constructionLegMs;
+            }
           case ConstructionLoadStage.installing:
             active
               ..stage = ConstructionLoadStage.installed
               ..dueAt = null;
-            _scheduleNextConstruction(work, completedAt);
+            _scheduleNextConstruction(work, completedAt, visible: visible);
           case ConstructionLoadStage.reserved ||
               ConstructionLoadStage.installed:
             active.dueAt = null;
@@ -218,6 +250,7 @@ extension CampaignConstruction on Campaign {
     if (_built.containsKey(projectId)) return;
     final project = projects.firstWhere((item) => item.id == projectId);
     _built[projectId] = List.unmodifiable(glyphs);
+    if (projectId == 'water-tower') weather._builtTower();
     final participants = _projectWorkers[projectId] ?? const <String>{};
     if ((project.requirements[MaterialRole.roof] ?? 0) > 0) {
       _witnessEcology('roof-raised', participantIds: participants);

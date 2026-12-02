@@ -87,10 +87,12 @@
       "house-moss"
     ],
     "lodge": [
-      "lodge"
+      "lodge",
+      "lodge-yard"
     ],
     "storehouse": [
-      "storehouse"
+      "storehouse",
+      "storehouse-covered"
     ],
     "workshop": [
       "workshop"
@@ -99,7 +101,8 @@
       "village-center"
     ],
     "water-tower": [
-      "water-tower"
+      "water-tower",
+      "water-tower-open"
     ],
     "meeting-hall": [
       "meeting-hall"
@@ -1154,6 +1157,288 @@
         ],
         "complete": [
           480,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "lodge-yard": {
+      "buildingId": "lodge",
+      "label": "Open cutting yard",
+      "access": [
+        30,
+        44
+      ],
+      "door": null,
+      "footprint": [
+        4,
+        35,
+        38,
+        8
+      ],
+      "cover": [
+        22,
+        17,
+        23,
+        10
+      ],
+      "jobs": {
+        "build": [
+          30,
+          44
+        ],
+        "cut": [
+          14,
+          44
+        ],
+        "timber": [
+          34,
+          44
+        ]
+      },
+      "attachments": {
+        "cuttingBlock": [
+          14,
+          36
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            31,
+            17
+          ]
+        ],
+        "support": [
+          [
+            25,
+            29
+          ],
+          [
+            41,
+            29
+          ]
+        ],
+        "beam": [
+          [
+            33,
+            27
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          528,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          528,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          528,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "storehouse-covered": {
+      "buildingId": "storehouse",
+      "label": "Covered loading bay",
+      "access": [
+        25,
+        45
+      ],
+      "door": [
+        25,
+        40
+      ],
+      "footprint": [
+        3,
+        34,
+        39,
+        9
+      ],
+      "cover": [
+        6,
+        15,
+        37,
+        13
+      ],
+      "jobs": {
+        "build": [
+          25,
+          45
+        ],
+        "load": [
+          24,
+          45
+        ]
+      },
+      "attachments": {
+        "hoistPulley": [
+          26,
+          22
+        ]
+      },
+      "sockets": {
+        "roof": [
+          [
+            33,
+            15
+          ]
+        ],
+        "support": [
+          [
+            8,
+            31
+          ],
+          [
+            41,
+            31
+          ]
+        ],
+        "beam": [
+          [
+            25,
+            25
+          ],
+          [
+            25,
+            27
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          576,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          576,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          576,
+          96,
+          48,
+          48
+        ]
+      }
+    },
+    "water-tower-open": {
+      "buildingId": "water-tower",
+      "label": "Open rain tower",
+      "access": [
+        33,
+        45
+      ],
+      "door": null,
+      "footprint": [
+        6,
+        35,
+        35,
+        9
+      ],
+      "cover": [
+        8,
+        8,
+        30,
+        15
+      ],
+      "jobs": {
+        "build": [
+          33,
+          45
+        ],
+        "drink": [
+          33,
+          45
+        ],
+        "fill": [
+          33,
+          45
+        ],
+        "survey": [
+          23,
+          45
+        ]
+      },
+      "attachments": {
+        "tapOutlet": [
+          35,
+          33
+        ],
+        "gauge": [
+          28,
+          17
+        ],
+        "dripBasin": [
+          35,
+          37
+        ]
+      },
+      "sockets": {
+        "support": [
+          [
+            11,
+            32
+          ],
+          [
+            32,
+            32
+          ]
+        ],
+        "ring": [
+          [
+            25,
+            21
+          ]
+        ],
+        "beam": [
+          [
+            22,
+            29
+          ]
+        ]
+      },
+      "foot": [
+        24,
+        41
+      ],
+      "frames": {
+        "foundation": [
+          624,
+          0,
+          48,
+          48
+        ],
+        "frame": [
+          624,
+          48,
+          48,
+          48
+        ],
+        "complete": [
+          624,
           96,
           48,
           48

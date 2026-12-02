@@ -1232,12 +1232,18 @@ class _CreatureProfileScreenState extends State<CreatureProfileScreen>
   Creature get _creature => widget.creature;
   CompanionMemory get _memory => _creature.memory;
   bool get _android => Theme.of(context).platform == TargetPlatform.android;
-  List<EcologyChoice> get _nurtureChoices => widget.ecologyMilestone == null
-      ? widget.nurtureChoices
-      : [
-          for (final choice in EcologyChoice.values)
-            if (_creature.canNurture(choice, widget.ecologyMilestone!)) choice,
-        ];
+  List<EcologyChoice> get _nurtureChoices {
+    final milestone = widget.ecologyMilestone;
+    if (milestone == null) return widget.nurtureChoices;
+    return [
+      for (final choice in {
+        ...?_creature.recipe.ecologyPath?.intentions.values,
+        ...EcologyChoice.values,
+      })
+        if (_creature.canNurture(choice, milestone)) choice,
+    ];
+  }
+
   List<EcologySecret> get _discoveryChoices {
     final path = _creature.recipe.ecologyPath;
     if (widget.ecologyMilestone == null) return widget.discoveryChoices;
@@ -1458,6 +1464,13 @@ class _CreatureProfileScreenState extends State<CreatureProfileScreen>
               leading: const Icon(Icons.auto_awesome_outlined),
               title: Text(ecologySecretById(secretId)?.label ?? secretId),
               subtitle: const Text('Discovered identity'),
+            ),
+          for (final choice in path.intentions.values)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(choice.label),
+              subtitle: const Text('Training intention'),
             ),
           if (_nurtureChoices.isNotEmpty && widget.onNurture != null) ...[
             Text(

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -146,14 +147,15 @@ class _RainGlyphState extends State<RainGlyph> {
       ).scale(widget.style.fontSize ?? 16),
     );
     _measure(style);
-    final shape = _shape, water = widget.run.weather.pool(widget.sourceId);
+    final shape = _shape,
+        wetContours = widget.run.weather.wetContours(widget.sourceId);
     return Stack(
       children: [
         Text(widget.text, style: style, textScaler: TextScaler.noScaling),
-        if (!widget.dry && shape != null && water > 0)
+        if (!widget.dry && shape != null && wetContours.isNotEmpty)
           Positioned.fill(
             child: IgnorePointer(
-              child: CustomPaint(painter: _Pool(shape, water)),
+              child: CustomPaint(painter: _Pool(shape, wetContours)),
             ),
           ),
       ],
@@ -162,16 +164,17 @@ class _RainGlyphState extends State<RainGlyph> {
 }
 
 class _Pool extends CustomPainter {
-  const _Pool(this.shape, this.amount);
+  const _Pool(this.shape, this.wetContours);
   final GlyphHollows shape;
-  final int amount;
+  final List<int> wetContours;
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = const Color(0xff53a9c4)
       ..isAntiAlias = false;
-    for (final pool in shape.pools.take(amount)) {
-      for (final rect in pool) {
+    for (final contour in wetContours) {
+      if (contour >= shape.pools.length) continue;
+      for (final rect in shape.pools[contour]) {
         canvas.drawRect(rect, paint);
       }
     }
@@ -179,7 +182,7 @@ class _Pool extends CustomPainter {
 
   @override
   bool shouldRepaint(_Pool other) =>
-      other.shape != shape || other.amount != amount;
+      other.shape != shape || !listEquals(other.wetContours, wetContours);
 }
 
 class RainInscription extends StatelessWidget {
@@ -231,8 +234,8 @@ class RainInscription extends StatelessWidget {
         if (open)
           Text(
             carrier != null
-                ? '${carrier.name} is carrying a bucket. Cistern ${weather.stored}/${ColonyWeather.capacity}.'
-                : 'Cistern ${weather.stored}/${ColonyWeather.capacity} · Planter watered ${weather.watered} times',
+                ? '${carrier.name} is carrying a bucket. Cistern ${weather.stored}/${weather.capacityLimit}.'
+                : 'Cistern ${weather.stored}/${weather.capacityLimit} · Planter watered ${weather.watered} times',
             style: Theme.of(context).textTheme.labelMedium,
           ),
       ],

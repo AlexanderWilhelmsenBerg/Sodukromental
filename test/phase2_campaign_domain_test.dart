@@ -74,8 +74,15 @@ void main() {
         time = time.add(const Duration(minutes: 15));
       }
       expect(campaign.population.communalResidents, greaterThanOrEqualTo(1));
+      expect(campaign.openBoard('renban'), isFalse);
       expect(campaign.beginShatter(), isTrue);
       expect(campaign.strikeShatterSeam(), isTrue);
+      final early = campaign.shatter!.fragments.values.firstWhere(
+        (fragment) => fragment.state == ShatterFragmentState.unsorted,
+      );
+      expect(campaign.sortShatterFragment(early.tileId), isTrue);
+      expect(campaign.sortShatterFragment(early.tileId), isFalse);
+      expect(campaign.tilt(GravityDirection.right), isTrue);
       campaign = _reload(campaign);
       expect(campaign.shatter!.openedSeams, 1);
       expect(campaign.advance(), isFalse);
@@ -85,6 +92,10 @@ void main() {
       final ledger = campaign.shatter!;
       expect(ledger.fragments, hasLength(81));
       expect(ledger.assembled, isTrue);
+      expect(ledger.strikeWorkers, hasLength(12));
+      expect(campaign.gravity, GravityDirection.right);
+      expect(ledger.fragments[early.tileId]!.state, ShatterFragmentState.stock);
+      expect(campaign.trayTileIds[early.digit], contains(early.tileId));
       final direct = ledger.fragments.values.firstWhere(
         (fragment) => fragment.state == ShatterFragmentState.unsorted,
       );
@@ -93,6 +104,13 @@ void main() {
             campaign.cells[index] == 0 &&
             campaign.board.solution[index] == direct.digit,
       );
+      expect(
+        campaign.requestPadDelivery(direct.digit, tileId: direct.tileId),
+        isFalse,
+      );
+      if (direct.digit != early.digit) {
+        expect(campaign.place(cell, direct.digit), isFalse);
+      }
       expect(campaign.placeTile(cell, direct.tileId), isTrue);
       expect(
         campaign.shatter!.fragments[direct.tileId]!.state,
@@ -158,6 +176,10 @@ void main() {
       _opening(campaign);
       var time = _epoch.add(const Duration(seconds: 2));
       while (campaign.board.id != 'arrows') {
+        if (campaign.board.id == 'growth-9') {
+          expect(campaign.skipShatterAnimation(), isTrue);
+          expect(campaign.sortRemainingShatter(), isTrue);
+        }
         expect(campaign.advance(), isTrue);
         _solve(campaign, time);
         time = time.add(const Duration(minutes: 15));

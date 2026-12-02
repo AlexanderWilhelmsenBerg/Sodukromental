@@ -251,7 +251,9 @@ class _SettlementSceneState extends State<SettlementScene>
                             showering:
                                 widget.campaign?.weather.showering ?? false,
                             cisternStored: widget.campaign?.weather.stored ?? 0,
-                            cisternCapacity: ColonyWeather.capacity,
+                            cisternCapacity:
+                                widget.campaign?.weather.capacityLimit ??
+                                ColonyWeather.capacity,
                             bucketActive:
                                 widget.campaign?.weather.carrierId != null,
                             reducedMotion: _still,
@@ -393,12 +395,17 @@ class _SettlementSceneState extends State<SettlementScene>
           size: spriteSize,
           pose: socialVisible
               ? switch (social.kind) {
-                  SocialMomentKind.greeting => CreaturePose.cheer,
+                  SocialMomentKind.greeting ||
+                  SocialMomentKind.hug => CreaturePose.cheer,
+                  SocialMomentKind.chase ||
+                  SocialMomentKind.walkTogether => CreaturePose.walk,
+                  SocialMomentKind.ballToss => CreaturePose.carry,
                   SocialMomentKind.handoff => CreaturePose.carry,
                   SocialMomentKind.argument => CreaturePose.recoil,
                   SocialMomentKind.tussle => CreaturePose.tussle,
                   SocialMomentKind.returnGlyph => CreaturePose.carry,
-                  SocialMomentKind.standOff => CreaturePose.puzzled,
+                  SocialMomentKind.standOff ||
+                  SocialMomentKind.avoidance => CreaturePose.puzzled,
                 }
               : switch (job?.kind) {
                   TaskKind.torch => CreaturePose.torch,
@@ -463,6 +470,12 @@ class _SettlementSceneState extends State<SettlementScene>
       : switch (social.kind) {
           SocialMomentKind.greeting =>
             '${resident.name} is greeting a neighbor',
+          SocialMomentKind.chase => '${resident.name} is playing chase',
+          SocialMomentKind.walkTogether =>
+            '${resident.name} is walking with a neighbor',
+          SocialMomentKind.hug => '${resident.name} is hugging a neighbor',
+          SocialMomentKind.ballToss => '${resident.name} is tossing a ball',
+          SocialMomentKind.avoidance => '${resident.name} declined a visit',
           SocialMomentKind.handoff => '${resident.name} is handing off a load',
           SocialMomentKind.argument =>
             '${resident.name} is arguing with a neighbor',
