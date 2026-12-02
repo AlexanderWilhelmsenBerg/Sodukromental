@@ -1,6 +1,6 @@
 # Sodukromental game specification
 
-The [Phase 2 expansion](phase-2-expansion.md) specifies the next debug iteration, including the new number pad, breaking the 9×9 grid and owned torch crews.
+The Phase 4 Android debug plan moves both solvers to a board-first layout. It specifies the opening digit hunt, on-board 9×9 break and personal neural choices. [Phase 4 delivery plan](phase-4-delivery-plan.md) · [Board-first layout](phase-4-board-first.md) · [Digit hunt and shatter](phase-4-digit-physics.md) · [Resident neural layer](phase-4-neural-layer.md)
 
 Draft for design discussion
 
@@ -20,11 +20,11 @@ Sodukromental is an offline-first game that ships on Android first, with iOS, Wi
 | Step | Player action | Result |
 | --- | --- | --- |
 | 1. Slide | Rearrange digits 1–3 around three anchored clues on a 4×4 board. | Four gaps become valid places for a 4. |
-| 2. Drag | Take the three 4s from the sentence above the board and place them in three gaps. | Each placed 4 earns 1 DNA. One gap remains. |
-| 3. Create an amoeba | Spend the 3 DNA in the Creatures menu. | The run’s first organism sets off to find the fourth 4. |
+| 2. Drag | After “Where are the numbers?” appears, take the three 4s from the sentence below the board and place them in three gaps. | Each placed 4 earns 1 DNA. One gap remains. |
+| 3. Create an amoeba | Spend the 3 DNA through **Create amoeba**. | The run’s first organism sets off to find the fourth 4. |
 | 4. Grow | Place the 4 that the amoeba brings back, then solve the expanding boards in order. | Each size brings forward the digit tiles and adds a new digit for helpers to find. |
 | 5. Design and expand | Choose creature features, meet helpers with randomly assigned favorites, and send builders to gather letters. | Upgraded grid digits produce DNA and RNA, and builders turn letters into homes. Puzzle milestones open village, city, and civilization projects. |
-| 6. Discover variants | Clear the first 9×9 and follow the worm onto the next board. | Renban and gravity open the first variant encounter. Further clears introduce fog and other rules. |
+| 6. Discover variants | Clear the first 9×9 and watch the crew break it. Sort or place the loose copies on the Renban board. | Renban and gravity open the first variant encounter. Further clears introduce fog and other rules. |
 
 The pacing takes inspiration from Evolve’s progression from small manual actions to managing a growing system. Here, Sudoku gives each expansion a concrete purpose. [Evolve](https://github.com/pmotschmann/Evolve#about)
 
@@ -32,15 +32,15 @@ The pacing takes inspiration from Evolve’s progression from small manual actio
 
 The opening 4×4 board has 2×2 boxes, twelve tiles showing digits 1–3, and four empty cells. All four copies of the digit 4 are missing. Three digits are anchored and carry a visible lock mark. Drag an unanchored tile into an orthogonally adjacent gap, or tap the tile and then the gap. During rearrangement, duplicate digits can appear in a row, column, or box. The player can undo slides or restart this part of the puzzle.
 
-Place this prompt above the board.
+Place this prompt directly below the board.
 
 > In this 4×4 puzzle, the 4 is missing. Can you find someone to help you?
 
-The prompt contains exactly three digit 4 glyphs. All three are draggable tokens, including the two in `4×4`. A player can also select a token and tap its destination. When used, the token leaves an outline in the sentence so the remaining tokens stay in place.
+The prompt contains exactly three digit 4 glyphs. They look like ordinary text. When the slide is ready, “Where are the numbers?” appears and one glyph shakes gently. All three become draggable or selectable, including the two in `4×4`. After a placement a legible gray impression keeps the sentence in place.
 
-Accept the first token when filling every gap with a 4 would make the board a valid Sudoku. Until then, offer feedback to keep sliding and return the token to the prompt. Every reachable valid arrangement qualifies. The first accepted drop fixes the arrangement of the 1–3 tiles, and the player can fill the remaining gaps in any order. For each accepted drop, save the token’s placement and its **+1 DNA** together so reopening the game cannot repeat the award.
+Enable the three tokens when filling every gap with a 4 would make the board a valid Sudoku. While the player is still solving the slide, keep the three glyphs as ordinary text and give feedback on the sliding controls. Every reachable valid arrangement qualifies. The first accepted drop fixes the arrangement of the 1–3 tiles, and the player can fill the remaining gaps in any order. For each accepted drop, save the token’s placement and its **+1 DNA** together so reopening the game cannot repeat the award.
 
-At 3 DNA, **Create amoeba** becomes available in the Creatures menu. The action spends the 3 DNA and creates the run’s first creature, or calls back the retained amoeba after prestige. The amoeba crawls out, finds the fourth 4, and holds it up. It sets the 4 in the tray if the player leaves it unclaimed. The player places it in the remaining gap to clear the board and earn RNA. Record the arrival and delivery so a restart resumes the same amoeba and task.
+After the third printed 4 is placed, **Create amoeba** appears beneath the opening sentence and is available in the Creatures menu. The action spends the 3 DNA and creates the run’s first creature, or calls back the retained amoeba after prestige. The amoeba crawls out, finds the fourth 4, and holds it up. It sets the 4 in the tray if the player leaves it unclaimed. The player places it in the remaining gap to clear the board and earn RNA. Record the arrival and delivery so a restart resumes the same amoeba and task.
 
 ### Verified opening board
 

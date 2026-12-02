@@ -39,14 +39,16 @@ Derive the primary action from Hallmark Hum’s tactile button. Give it a solid 
 
 | Screen | Composition and priorities |
 | --- | --- |
-| **Campaign board** | A compact objective above the square board. The 4×4 prompt has three inline digit tokens with a visible border and tap selection. Keep the number pad under the board. In Phase 3, houses, water sources and walking routes occupy free space around the board and pad across the campaign screen. |
-| **Library** | A search field and one filter row above readable puzzle rows. Each row shows title, author, rule chips, and offline status. A verified CtC badge opens the solve link from details. Keep selected filters visible while the list scrolls. Phase 3 adds **Scrape results** with an issue list, stage, reason and a separate offline availability label. |
+| **Campaign board** | Lead with the puzzle grid, then the input deck, then the objective and description. The first 4×4 puts the description immediately below the grid in place of the usual number pad. Its three 4s start as ordinary text. When the sliding arrangement is ready, the hunt prompt and a small movement on one 4 invite the player to pick it up. Houses, water and walking routes use the space around protected puzzle controls. |
+| **Library** | A search field and one filter row above the catalog rows. Each row shows title, author, rule chips, and offline status. A verified CtC badge opens the solve link from details. Phase 4 adds **Scrape results** and puts the native solving grid above its own input deck. Rules and auxiliary tools open from the deck and preserve the active cell. |
 | **Creature creator** | Phase 3 presents one of five branching decisions at a time. Show the action and work effect for each immediate child. Keep price, bed space, Back and Hatch accessible. Reveal the individual after a successful saved hatch. |
 | **Colony** | In Phase 3 the workers, construction sites and finished pixel-art houses occupy the scrollable play scene. Rain spans the viewport. Open assignments, resources and the accessible task list from Colony jobs. |
 | **Companion** | Show its name, personality, learned habits, **Talk to creature**, and **Keep as companion** in one profile. In the Library or home screen, use a small sprite and one short speech bubble beside the controls. Keep **Call back** accessible during a visit. |
 | **Settings** | Group downloads, assistive controls, and updates. An available Android update appears on the Library or home screen and has an entry in Settings. |
 
 Use two top-level destinations, **Sudoku** and **Colony**, with Settings accessible from either. Preserve the player’s scroll and selection when switching destinations. The board and a single active creature action give the play screen its visual focus.
+
+The two solvers share layout and control placement. Library values remain unlimited, and Colony values represent real stock or a helper request. See the layouts and the two campaign exceptions. [Board-first solver design](docs/phase-4-board-first.md) · [Opening and 9×9 transition](docs/phase-4-digit-physics.md)
 
 ## Settlement art
 

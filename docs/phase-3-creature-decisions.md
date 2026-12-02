@@ -2,6 +2,8 @@
 
 **Phase 3 design for the Android debug build.** Every resident gets a personal, on-device neural policy from birth, including the amoeba and villagers born without the creator. It decides **what to do and for whom**, then **how to get there**. A creature’s body and training determine what it can do. Its temperament, needs, relationships and experiences affect what it chooses. Its current intention lasts long enough for the player to follow one individual across the screen. The amoeba’s first search for the fourth 4 remains scripted. [Living colony](phase-3-living-colony.md) · [Creature creation](creature-creator-specification.md)
 
+The [Phase 4 neural layer specification](phase-4-neural-layer.md) defines the encoder, candidate features, learning receipts and integration with the opening and 9×9 transition.
+
 ## One afternoon at the lodge
 
 Imagine two residents who both favor 7. One has learned that the player usually accepts a spare 7 when the tray runs low. It walks up to the keypad and holds one up. The other has often helped finish roofs. Seeing a free roof socket, it walks up to the capital A in the housing notice, lifts the working copy and takes it to the cutting block. It carries the timber home by the side lane. On previous trips, workers hauling loads through the square kept having to wait.
