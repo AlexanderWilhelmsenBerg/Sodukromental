@@ -6,9 +6,9 @@ The **Sudoku** tab opens independently of the colony. Browse the Logic Masters D
 
 The Phase 2 debug build adds branching ecology hatches, living pixel villages and native offline solving tools. Residents fetch digits, carry torches along earned paths and build with letters from the screen. After classic 9×9, a Renban worm introduces the first variant with a practice example. [Phase 2 playtest guide](docs/phase-2-debug-handoff.md)
 
-The living-colony specification gives each resident a personal neural policy for choosing work, neighbors and routes across the colony. Residents can develop different building, fetching and social habits as they live among the letter-built homes. The planned Library overview lists puzzle IDs with scraping problems and explains what can still be played offline. [Creature decisions and habits](docs/phase-3-creature-decisions.md) · [Living colony and full-screen rain](docs/phase-3-living-colony.md) · [Scrape results overview](docs/phase-3-library.md#scrape-results-overview)
+The living-colony specification gives each resident a personal neural policy for choosing work, neighbors and routes across the colony. Residents can develop different building, fetching and social habits as they live among the letter-built homes. The Library overview lists puzzle IDs with scraping problems and explains what can still be played offline. [Creature decisions and habits](docs/phase-3-creature-decisions.md) · [Living colony and full-screen rain](docs/phase-3-living-colony.md) · [Scrape results overview](docs/phase-3-library.md#scrape-results-overview)
 
-Phase 4 has prepared pixel art for the settlement, from a woven nest and two different cottages to a canal cistern and a hilltop observatory. The next Android debug handoff also plans a board-first layout for both solvers, three ordinary 4s that come loose when the opening slide is ready, and a creature-led 9×9 break that turns numbers into draggable pieces. [Building art and previews](docs/phase-4-building-art.md) · [Phase 4 milestones and playable slices](docs/phase-4-delivery-plan.md) · [Board-first layout](docs/phase-4-board-first.md) · [Resident neural layer](docs/phase-4-neural-layer.md)
+The Phase 4 Android debug build puts both solvers board-first. Its opening hides the 4s in ordinary text and its first classic 9×9 breaks into draggable pieces. Colony residents walk through working pixel-art villages and build with letters taken from the description. [Building art and previews](docs/phase-4-building-art.md) · [Phase 4 milestones and playable slices](docs/phase-4-delivery-plan.md) · [Board-first layout](docs/phase-4-board-first.md) · [Resident neural layer](docs/phase-4-neural-layer.md)
 
 ## Run locally
 
@@ -23,6 +23,8 @@ flutter run
 Build an installable tester APK with `flutter build apk --debug`. The GitHub Actions **Build APK** workflow offers Debug and Release. Use Debug for feedback. The separate **Desktop and iOS compile checks** workflow is available for port verification.
 
 ## Debug testing
+
+[Phase 4 Android debug APK and playtest guide](docs/phase-4-debug-handoff.md)
 
 Try *The Greatest Fog* offline or copy a puzzle’s event log with the [Android hotfix handoff](docs/phase-3-library.md#android-debug-handoff). The [Phase 2 playtest guide](docs/phase-2-debug-handoff.md) covers the campaign and the [Phase 1 handoff](docs/debug-handoff.md) documents the earlier build. The [slice register](docs/debug-release-slices.md) tracks the implementation against the [release plan](docs/release-plan.md) and [game specification](docs/game-specification.md). Story, mechanics and UI/UX findings feed the [independent review](docs/agent-review.md).
 
