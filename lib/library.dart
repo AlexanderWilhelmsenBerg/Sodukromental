@@ -712,7 +712,10 @@ class _LibraryDetailsState extends State<_LibraryDetails> {
   }
 
   Future<void> _refresh() async {
-    if (widget.store.saved(widget.id)) return;
+    if (widget.store.saved(widget.id) ||
+        widget.store.editionChoices(widget.id).isNotEmpty) {
+      return;
+    }
     try {
       await widget.store.details(widget.id, language: _language(context));
     } on Exception catch (error) {

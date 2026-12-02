@@ -170,8 +170,9 @@ class _ShatterSpillState extends State<ShatterSpill>
     final size = _size;
     if (size == null || size.isEmpty) return;
     _syncPieces(size, animate: widget.animateRelease);
-    if (oldWidget.gravity != widget.gravity ||
-        oldWidget.reducedMotion != widget.reducedMotion) {
+    final gravityChanged = oldWidget.gravity != widget.gravity;
+    final motionDisabled = !oldWidget.reducedMotion && widget.reducedMotion;
+    if (gravityChanged || motionDisabled) {
       for (final body in _bodies.values) {
         if (body.inFlight && !widget.reducedMotion) continue;
         body

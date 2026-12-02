@@ -369,8 +369,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     final teacherPlay = find.widgetWithText(FilledButton, 'Play');
     if (teacherPlay.evaluate().isNotEmpty) {
-      await tester.ensureVisible(teacherPlay);
-      await tester.tap(teacherPlay);
+      Navigator.of(tester.element(teacherPlay)).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
     }

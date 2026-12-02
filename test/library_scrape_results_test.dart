@@ -186,6 +186,117 @@ void main() {
     expect(store.scrapeRows.where((row) => row.issues.isNotEmpty), isEmpty);
   });
 
+  test(
+    'equally credible authored links keep two edition-specific saves',
+    () async {
+      const listing = LibraryEntry(
+        id: '000ABC',
+        title: 'Two editions',
+        author: 'Test Setter',
+      );
+      final temp = await Directory.systemTemp.createTemp(
+        'library-edition-fork',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final file = File('${temp.path}/store.sqlite');
+      final requested = <String>[];
+      Future<LibraryResponse> fetch(Uri url) async {
+        requested.add(url.path);
+        return switch (url.path) {
+          '/Raetselportal/Raetsel/zeigen.php' => _reply('''
+<div class="rp_titel"><h2>Two editions</h2><span class="rp_eingestellt">Published on 24. November 2026, 11:24 by <a>Test Setter</a></span></div>
+<div class="rp_html"><p>Normal Sudoku rules apply.</p>
+<a href="https://sudokupad.app/regular">Play original edition</a>
+<a href="https://sudokupad.app/extra">Play extra-clue edition</a>
+</div>
+'''),
+          '/api/puzzle/regular' => _reply(_classic),
+          '/api/puzzle/extra' => _reply(
+            _classic.replaceFirst('530070000', '530078000'),
+          ),
+          _ => fail('Unrecognized request: $url'),
+        };
+      }
+
+      var store = await LibraryStore.open(
+        executor: NativeDatabase(file),
+        records: const [listing],
+        includeAuthored: false,
+        fetch: fetch,
+      );
+      await store.checkScrape(listing.id, LibraryScrapeStage.download);
+      final options = store.editionChoices(listing.id);
+      expect(options, hasLength(2));
+      expect(requested.where((path) => path.startsWith('/api/')), [
+        '/api/puzzle/regular',
+        '/api/puzzle/extra',
+      ]);
+      final first = options[0];
+      final second = options[1];
+      expect(first.entry.revision, isNot(second.entry.revision));
+      expect(
+        first.provenance['sourceEditionLabel'],
+        '1 · Play original edition',
+      );
+      expect(
+        second.provenance['sourceEditionLabel'],
+        '2 · Play extra-clue edition',
+      );
+      expect(store.saved(listing.id), isFalse);
+      expect(store.browse(onlySaved: true).map((item) => item.id), [
+        listing.id,
+      ]);
+      expect(
+        store.scrapeRow(listing.id)!.issues.single.reason,
+        LibraryScrapeReason.editionChoice,
+      );
+      await store.close();
+
+      store = await LibraryStore.open(
+        executor: NativeDatabase(file),
+        records: const [listing],
+        includeAuthored: false,
+        fetch: (url) async =>
+            fail('Unexpected request for an offline edition: $url'),
+      );
+      addTearDown(store.close);
+      await store.selectEdition(
+        listing.id,
+        first.provenance['fingerprint'] as String,
+      );
+      await store.save(
+        listing.id,
+        first.entry.revision,
+        LibrarySave(
+          [
+            LibraryPosition(first.board!.givens, {
+              2: {4},
+            }),
+          ],
+          0,
+          DateTime.utc(2026, 12, 2),
+          LibraryProgress.started,
+        ),
+      );
+      await store.selectEdition(
+        listing.id,
+        second.provenance['fingerprint'] as String,
+      );
+      expect(store.download(listing.id)!.entry.revision, second.entry.revision);
+      expect(store.getSave(listing.id, second.entry.revision), isNull);
+      expect(store.scrapeRow(listing.id)!.issues, isEmpty);
+      await store.selectEdition(
+        listing.id,
+        first.provenance['fingerprint'] as String,
+      );
+      expect(
+        store.getSave(listing.id, first.entry.revision)!.progress,
+        LibraryProgress.started,
+      );
+      expect(store.editionChoices(listing.id), hasLength(2));
+    },
+  );
+
   testWidgets(
     'overview can search and copy a reason and saved worksheet at 320 dp',
     (tester) async {
