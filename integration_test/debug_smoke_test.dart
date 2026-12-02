@@ -103,13 +103,7 @@ void main() {
         lessThan(tester.getTopLeft(libraryKey.first).dy),
       );
       await tap(cell(4));
-      await tap(
-        find.byWidgetPredicate(
-          (w) =>
-              w is Semantics &&
-              (w.properties.label ?? '').startsWith('Digit 5,'),
-        ),
-      );
+      await tap(find.byKey(const ValueKey('library-key-5')));
       await tester.pageBack();
       await tester.pump(const Duration(milliseconds: 400));
       await waitFor(find.text('Resume puzzle'));
@@ -248,7 +242,10 @@ void main() {
     await enter(correct);
     final lit = await waitForValue(correct);
     expect(lit.revealed, containsAll(board.adjacent(index)));
-    await tester.tap(find.byTooltip('Undo'));
+    final undo = find.byTooltip('Undo');
+    await tester.ensureVisible(undo);
+    await tester.pump();
+    await tester.tap(undo);
     await tester.pump(const Duration(milliseconds: 250));
     expect((await waitForValue(guess)).revealed, covered.revealed);
     expect(requests, 0);
